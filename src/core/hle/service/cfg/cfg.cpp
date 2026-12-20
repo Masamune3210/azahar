@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <tuple>
+#include <utility>
 #include <boost/serialization/array.hpp>
 #include <boost/serialization/unique_ptr.hpp>
 #include <cryptopp/osrng.h>
@@ -446,8 +447,11 @@ void Module::Interface::GetRegion(Kernel::HLERequestContext& ctx) {
     IPC::RequestParser rp(ctx);
 
     u64 caller_tid = ctx.ClientThread()->owner_process.lock()->codeset->program_id;
+    // Default to reading from SecureInfo_A so that CFGU_SecureInfoGetRegion returns
+    // the correct hardware region when a dump is present. Falls back to auto-detect
+    // (preferred region / settings) when SecureInfo_A is absent or invalid.
     bool from_secure_info = Common::Hacks::hack_manager.OverrideBooleanSetting(
-        Common::Hacks::HackType::REGION_FROM_SECURE, caller_tid, false);
+        Common::Hacks::HackType::REGION_FROM_SECURE, caller_tid, true);
 
     IPC::RequestBuilder rb = rp.MakeBuilder(2, 0);
     rb.Push(ResultSuccess);
@@ -684,6 +688,21 @@ void Module::Interface::UpdateConfigNANDSavegame(Kernel::HLERequestContext& ctx)
     IPC::RequestParser rp(ctx);
     IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
     rb.Push(cfg->UpdateConfigNANDSavegame());
+}
+
+void Module::Interface::ClearParentalControls(Kernel::HLERequestContext& ctx) {
+    IPC::RequestParser rp(ctx);
+    // Clear the parental restriction email (0x000C0002); PIN and secret answer in
+    // 0x00100001 are intentionally preserved per hardware behaviour.
+    static const std::array<u8, 0x200> empty_email{};
+    Result res = cfg->SetConfigBlock(static_cast<u32>(ParentalRestrictionEmailBlockID),
+                                     static_cast<u32>(empty_email.size()),
+                                     AccessFlag::SystemWrite, empty_email.data());
+    if (res.IsSuccess()) {
+        res = cfg->UpdateConfigNANDSavegame();
+    }
+    IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
+    rb.Push(res);
 }
 
 void Module::Interface::GetLocalFriendCodeSeedData(Kernel::HLERequestContext& ctx) {
