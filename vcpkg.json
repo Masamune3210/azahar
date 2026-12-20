@@ -1,0 +1,28 @@
+{
+  "name": "azahar-downstream",
+  "version-string": "1",
+  "builtin-baseline": "5087d22fd76fe1844ca492866055dea3c34e7f52",
+  "dependencies": [
+    {
+      "name": "ffmpeg",
+      "features": [
+        "avcodec",
+        "avfilter",
+        "avformat",
+        "swresample",
+        "aom",
+        "dav1d",
+        "mp3lame",
+        "opus",
+        "snappy",
+        "soxr",
+        "theora",
+        "vorbis",
+        "vpx",
+        "vulkan",
+        "x264",
+        "x265"
+      ]
+    }
+  ]
+}

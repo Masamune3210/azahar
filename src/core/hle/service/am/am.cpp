@@ -620,6 +620,10 @@ CIAFile::PreparedTitleMetadata CIAFile::PrepareTitleMetadata(Service::FS::MediaT
         return prepared;
     }
 
+    // A new TMD just appeared in this title's content/ directory -- evict any cached
+    // listing of that directory so subsequent lookups see the new state.
+    Common::DirectoryCache::Instance().Invalidate(tmd_folder);
+
     PrepareContentPaths(media_type, prepared);
     res.result = ResultSuccess;
     return prepared;
@@ -683,10 +687,6 @@ CIAFile::InstallResult CIAFile::ApplyTitleMetadata(PreparedTitleMetadata&& prepa
     if (res.result.IsError()) {
         return res;
     }
-    // A new TMD just appeared in this title's content/ directory -- evict any cached
-    // listing of that directory so subsequent lookups see the new state.
-    Common::DirectoryCache::Instance().Invalidate(tmd_folder);
-
     container.LoadTitleMetadata(prepared.tmd);
     tmd_installed = true;
     res.result = ApplyContentPreparation(std::move(prepared));
