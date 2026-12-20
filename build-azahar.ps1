@@ -1,6 +1,9 @@
 # Build script for Azahar
 # Uses ninja + VS 2022 Build Tools + VS-bundled cmake
 
+# Preserve the caller's environment across successful and failed builds.
+$CallerEnvironment = [System.Environment]::GetEnvironmentVariables("Process")
+try {
 $SourceDir  = "$PSScriptRoot"
 $BuildDir   = "$PSScriptRoot\build"
 $VSPath     = "D:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools"
@@ -10,7 +13,6 @@ $MSVCBin    = "$MSVCToolsetPath\bin\Hostx64\x64"
 $NinjaPath  = "C:\Strawberry\c\bin\ninja.exe"
 $CcachePath = "C:\Strawberry\c\bin\ccache.exe"
 $CMakePath  = "$VSPath\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
-$Qt6Dir     = "$BuildDir\externals\qt\6.9.3\msvc2022_64\lib\cmake\Qt6"
 
 foreach ($tool in @($NinjaPath, $CMakePath, "$MSVCBin\cl.exe", "$MSVCBin\link.exe", "$MSVCBin\lib.exe", "$MSVCBin\ml64.exe")) {
     if (-not (Test-Path $tool)) { Write-Error "Tool not found: $tool"; exit 1 }
@@ -43,6 +45,13 @@ foreach ($name in @(
     "VSINSTALLDIR"
 )) {
     [System.Environment]::SetEnvironmentVariable($name, $null, "Process")
+}
+
+# VsDevCmd also retains private initialization state across invocations.
+foreach ($name in @([System.Environment]::GetEnvironmentVariables("Process").Keys)) {
+    if ($name -match '^(VSCMD_|__VSCMD_|__VS|VCIDEInstallDir$|DevEnvDir$|WindowsSdk|WindowsSDK|UniversalCRTSdkDir$|UCRTVersion$|ExtensionSdkDir$|NETFXSDKDir$)') {
+        [System.Environment]::SetEnvironmentVariable($name, $null, "Process")
+    }
 }
 
 # Import MSVC environment via VsDevCmd
@@ -175,6 +184,72 @@ if (-not ($explicitLibPaths | Where-Object { Test-Path (Join-Path $_ "kernel32.l
 
 $LinkerFlags = ($explicitLibPaths | ForEach-Object { "/LIBPATH:`"$_`"" }) -join " "
 
+# Use Visual Studio's read-only bundled vcpkg with a project-local manifest.
+$VcpkgRoot = "D:\Program Files\Microsoft Visual Studio\18\Community\VC\vcpkg"
+$VcpkgExe = Join-Path $VcpkgRoot "vcpkg.exe"
+$VcpkgToolchain = Join-Path $VcpkgRoot "scripts\buildsystems\vcpkg.cmake"
+foreach ($tool in @($VcpkgExe, $VcpkgToolchain)) {
+    if (-not (Test-Path -LiteralPath $tool)) { Write-Error "vcpkg component not found: $tool"; exit 1 }
+}
+# Prefer native Windows CMake for vcpkg subprocesses as well.
+$env:PATH = "$(Split-Path -Parent $CMakePath);$env:PATH"
+$env:VCPKG_FORCE_SYSTEM_BINARIES = "1"
+$env:VCPKG_ROOT = $VcpkgRoot
+$env:VCPKG_VISUAL_STUDIO_PATH = $VSPath
+$PhysicalDependencyRoot = Join-Path $SourceDir "build-dependencies"
+New-Item -ItemType Directory -Force -Path $PhysicalDependencyRoot | Out-Null
+$SubstExe = Join-Path $windowsRoot "System32\subst.exe"
+$DependencyDrive = $null
+foreach ($letter in @("A", "B")) {
+    if (Get-PSDrive -Name $letter -ErrorAction SilentlyContinue) { continue }
+    if ([System.IO.DriveInfo]::GetDrives().Name -contains ("{0}:\" -f $letter)) { continue }
+    & $SubstExe ("{0}:" -f $letter) $PhysicalDependencyRoot
+    if ($LASTEXITCODE -eq 0) {
+        $DependencyDrive = "{0}:" -f $letter
+        break
+    }
+}
+if (-not $DependencyDrive) { throw "Neither A: nor B: is available for the dependency mapping." }
+try {
+$DependencyRoot = "$DependencyDrive\"
+Write-Host "Dependency mapping: $DependencyDrive -> $PhysicalDependencyRoot"
+
+$OverlayRoot = Join-Path $DependencyRoot "ports-5087d22-74f5ea4-x265fix"
+$OverlayStamp = Join-Path $OverlayRoot ".ready"
+if (-not (Test-Path -LiteralPath $OverlayStamp)) {
+    # Fetch only the upstream port snapshots; do not modify or install another vcpkg.
+    New-Item -ItemType Directory -Force -Path $OverlayRoot | Out-Null
+    $PortRepo = Join-Path $OverlayRoot "source"
+    if (-not (Test-Path (Join-Path $PortRepo ".git"))) {
+        & git init $PortRepo
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+    foreach ($port in @(@{ Name = "x264"; Ref = "5087d22fd76fe1844ca492866055dea3c34e7f52" }, @{ Name = "x265"; Ref = "5087d22fd76fe1844ca492866055dea3c34e7f52" }, @{ Name = "dav1d"; Ref = "74f5ea45ca78988784b810ad9bbb148ea7ff76d8" })) {
+        & git -C $PortRepo fetch --depth 1 https://github.com/microsoft/vcpkg.git $port.Ref
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        & git -C $PortRepo checkout FETCH_HEAD -- "ports/$($port.Name)"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+    $X264Port = Join-Path $PortRepo "ports\x264\portfile.cmake"
+    (Get-Content -LiteralPath $X264Port -Raw).Replace("GITLAB_URL https://code.videolan.org/", "GITLAB_URL https://code.videolan.org") | Set-Content -LiteralPath $X264Port -Encoding utf8
+    $X265Port = Join-Path $PortRepo "ports\x265\portfile.cmake"
+    $X265Fix = @'
+vcpkg_replace_string(
+    "${SOURCE_PATH}/source/cmake/CMakeASM_NASMInformation.cmake"
+    [=[-I ${CMAKE_CURRENT_SOURCE_DIR}/../common/x86/]=]
+    [=[-I "\"${CMAKE_CURRENT_SOURCE_DIR}/../common/x86/\""]=]
+)
+
+'@
+    $X265Contents = Get-Content -LiteralPath $X265Port -Raw
+    if (-not $X265Contents.Contains("vcpkg_check_features(")) { throw "Unexpected x265 port layout" }
+    $X265Contents.Replace("vcpkg_check_features(", ($X265Fix + "vcpkg_check_features(")) | Set-Content -LiteralPath $X265Port -Encoding utf8
+
+    New-Item -ItemType File -Force -Path $OverlayStamp | Out-Null
+}
+$OverlayPorts = Join-Path $OverlayRoot "source\ports"
+$InstalledDir = Join-Path $DependencyRoot "installed"
+
 # Ninja owns normal CMake regeneration. This explicit configure is only a
 # bootstrap for a new or deliberately cleared build tree. If the toolchain,
 # generator, Qt path, or configure arguments change, remove CMakeCache.txt and
@@ -194,7 +269,11 @@ $cmakeArgs = @(
     "-DCMAKE_EXE_LINKER_FLAGS=$LinkerFlags",
     "-DCMAKE_SHARED_LINKER_FLAGS=$LinkerFlags",
     "-DCMAKE_MODULE_LINKER_FLAGS=$LinkerFlags",
-    "-DQt6_DIR=$Qt6Dir"
+    "-DCMAKE_TOOLCHAIN_FILE=$VcpkgToolchain",
+    "-DVCPKG_TARGET_TRIPLET=x64-windows-release",
+    "-DVCPKG_OVERLAY_TRIPLETS=$SourceDir\vcpkg-triplets",
+    "-DVCPKG_OVERLAY_PORTS=$OverlayPorts",
+    "-DVCPKG_INSTALLED_DIR=$InstalledDir"
 )
 if (Test-Path -LiteralPath $CcachePath) {
     $cmakeArgs += "-DCMAKE_C_COMPILER_LAUNCHER=$CcachePath"
@@ -210,7 +289,7 @@ $cmakeStateFiles = @(
     "$BuildDir\CMakeFiles\rules.ninja"
 )
 $missingCMakeState = @($cmakeStateFiles | Where-Object { -not (Test-Path -LiteralPath $_) })
-if ($missingCMakeState.Count -gt 0) {
+if ($missingCMakeState.Count -gt 0 -or -not (Select-String -Path "$BuildDir\CMakeCache.txt" -Pattern "^VCPKG_TARGET_TRIPLET:.*=x64-windows-release$" -Quiet) -or -not (Select-String -Path "$BuildDir\CMakeCache.txt" -Pattern ("^VCPKG_INSTALLED_DIR:.*=" + [regex]::Escape(($InstalledDir -replace "\\", "/")) + "$") -Quiet)) {
     Write-Host "CMake build state is incomplete; bootstrapping it once..." -ForegroundColor Cyan
     $bootstrapArgs = @("--fresh") + $cmakeArgs
     & $CMakePath @bootstrapArgs
@@ -243,7 +322,7 @@ Write-Host "Deploying $ReleaseDir -> $DeployDir..." -ForegroundColor Cyan
 $deployFailed = 0
 foreach ($item in Get-ChildItem $ReleaseDir) {
     try {
-        Copy-Item $item.FullName -Destination $DeployDir -Force -ErrorAction Stop
+        Copy-Item -LiteralPath $item.FullName -Destination $DeployDir -Recurse -Force -ErrorAction Stop
         Remove-Item $item.FullName -Recurse -Force -ErrorAction Stop
     } catch {
         Write-Warning "Failed to deploy $($item.Name): $_"
@@ -255,3 +334,19 @@ if ($deployFailed -gt 0) {
     exit 1
 }
 Write-Host "Deploy complete." -ForegroundColor Green
+
+} finally {
+    & $SubstExe $DependencyDrive /D
+    if ($LASTEXITCODE -ne 0) { Write-Warning "Could not release dependency mapping $DependencyDrive" }
+}
+
+} finally {
+    foreach ($name in @([System.Environment]::GetEnvironmentVariables("Process").Keys)) {
+        if (-not $CallerEnvironment.Contains($name)) {
+            [System.Environment]::SetEnvironmentVariable($name, $null, "Process")
+        }
+    }
+    foreach ($name in $CallerEnvironment.Keys) {
+        [System.Environment]::SetEnvironmentVariable($name, $CallerEnvironment[$name], "Process")
+    }
+}

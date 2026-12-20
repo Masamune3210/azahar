@@ -68,7 +68,7 @@ bool GameListWorker::AddFileEntryToGameList(const std::string& physical_name,
         if (FileUtil::Exists(update_path)) {
             std::unique_ptr<Loader::AppLoader> update_loader = Loader::GetLoader(update_path);
             if (update_loader) {
-                update_loader->ReadIcon(smdh);
+                update_loader->ReadIcon(smdh, false);
             }
         }
     }

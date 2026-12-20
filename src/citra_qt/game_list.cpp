@@ -1218,16 +1218,18 @@ void GameList::OnCacheEntryReady(GameListCacheEntry cache_entry) {
 void GameList::PopulateFromCache(QVector<UISettings::GameDir>& game_dirs,
                                   const QVector<GameListCacheEntry>& entries) {
     // Build and add a GameListDir for every configured game directory.
+    GameListDir::Icons icons;
+    icons.load();
     QVector<GameListDir*> dir_items;
     dir_items.reserve(game_dirs.size());
     for (UISettings::GameDir& game_dir : game_dirs) {
         GameListDir* dir_item;
         if (game_dir.path == QStringLiteral("INSTALLED")) {
-            dir_item = new GameListDir(game_dir, GameListItemType::InstalledDir);
+            dir_item = new GameListDir(game_dir, icons, GameListItemType::InstalledDir);
         } else if (game_dir.path == QStringLiteral("SYSTEM")) {
-            dir_item = new GameListDir(game_dir, GameListItemType::SystemDir);
+            dir_item = new GameListDir(game_dir, icons, GameListItemType::SystemDir);
         } else {
-            dir_item = new GameListDir(game_dir);
+            dir_item = new GameListDir(game_dir, icons);
         }
         AddDirEntry(dir_item);
         dir_items.append(dir_item);

@@ -420,7 +420,7 @@ public:
 
     explicit GameListDir(UISettings::GameDir& directory, const Icons& icons_,
                          GameListItemType dir_type = GameListItemType::CustomDir)
-        : dir_type{dir_type}, icons{icons_} {
+        : dir_type{dir_type} {
         setData(type(), TypeRole);
 
         UISettings::GameDir* game_dir = &directory;
@@ -428,15 +428,15 @@ public:
 
         switch (dir_type) {
         case GameListItemType::InstalledDir:
-            setData(icons.sd_card, Qt::DecorationRole);
+            setData(icons_.sd_card, Qt::DecorationRole);
             setData(QObject::tr("Installed Titles"), Qt::DisplayRole);
             break;
         case GameListItemType::SystemDir:
-            setData(icons.chip, Qt::DecorationRole);
+            setData(icons_.chip, Qt::DecorationRole);
             setData(QObject::tr("System Titles"), Qt::DisplayRole);
             break;
         case GameListItemType::CustomDir: {
-            const auto& icon = QFileInfo::exists(game_dir->path) ? icons.folder : icons.bad_folder;
+            const auto& icon = QFileInfo::exists(game_dir->path) ? icons_.folder : icons_.bad_folder;
             setData(icon, Qt::DecorationRole);
             setData(game_dir->path, Qt::DisplayRole);
             break;
@@ -459,7 +459,6 @@ public:
 
 private:
     GameListItemType dir_type;
-    const Icons& icons;
 };
 
 class GameListAddDir : public GameListItem {

@@ -2559,7 +2559,7 @@ void GMainWindow::OnGameListCreateShortcutForAllGames(GameListShortcutTarget tar
             ++fail_count;
             continue;
         }
-        if (loader->ReadTitle(game_title) != Loader::ResultStatus::Success) {
+        if (loader->ReadTitle(game_title, false) != Loader::ResultStatus::Success) {
             game_title = fmt::format("{:016x}", program_id);
         }
         progress.setLabelText(
@@ -2569,7 +2569,7 @@ void GMainWindow::OnGameListCreateShortcutForAllGames(GameListShortcutTarget tar
 
         // Write icon
         std::vector<u8> icon_image_file;
-        loader->ReadIcon(icon_image_file);
+        loader->ReadIcon(icon_image_file, false);
         const QImage icon_data = GetQPixmapFromSMDH(icon_image_file).toImage();
         std::filesystem::path out_icon_path;
         if (MakeShortcutIcoPath(program_id, game_title, out_icon_path)) {
@@ -2710,7 +2710,7 @@ void GMainWindow::SyncManagedShortcuts() {
         }
 
         std::string game_title = fmt::format("{:016X}", desired.program_id);
-        if (loader->ReadTitle(game_title) != Loader::ResultStatus::Success) {
+        if (loader->ReadTitle(game_title, false) != Loader::ResultStatus::Success) {
             game_title = fmt::format("{:016x}", desired.program_id);
         }
         game_title = SanitizeShortcutName(std::move(game_title));
@@ -2744,7 +2744,7 @@ void GMainWindow::SyncManagedShortcuts() {
 
         std::filesystem::path icon_path;
         std::vector<u8> icon_image_file;
-        if (loader->ReadIcon(icon_image_file) == Loader::ResultStatus::Success) {
+        if (loader->ReadIcon(icon_image_file, false) == Loader::ResultStatus::Success) {
             const QPixmap pixmap = GetQPixmapFromSMDH(icon_image_file);
             if (!pixmap.isNull() &&
                 MakeShortcutIcoPath(desired.program_id, shortcut_name.toStdString(), icon_path) &&

@@ -26,10 +26,10 @@ if (BUNDLE_TARGET_EXECUTE)
 
             # Create a qt.conf file pointing to the app directory.
             # This ensures Qt can find its plugins.
-            file(WRITE "${executable_parent_dir}/qt.conf" "[Paths]\nPrefix = .")
+            file(WRITE "${executable_parent_dir}/qt.conf" "[Paths]\nPrefix = .\nPlugins = plugins\n")
 
-            find_program(windeployqt_executable windeployqt6 PATHS "${QT_HOST_PATH}/bin")
-            find_program(qtpaths_executable qtpaths6 PATHS "${QT_HOST_PATH}/bin")
+            find_program(windeployqt_executable NAMES windeployqt windeployqt6 PATHS "${QT_HOST_PATH}/bin" NO_DEFAULT_PATH REQUIRED)
+            find_program(qtpaths_executable NAMES qtpaths qtpaths6 PATHS "${QT_HOST_PATH}/bin" NO_DEFAULT_PATH REQUIRED)
 
             # TODO: Hack around windeployqt's poor cross-compilation support by
             # TODO: making a local copy with a prefix pointing to the target Qt.
@@ -66,7 +66,8 @@ if (BUNDLE_TARGET_EXECUTE)
             endif()
 
             message(STATUS "Executing windeployqt for executable ${executable_path}")
-            execute_process(COMMAND "${windeployqt_executable}" "${executable_path}"
+            execute_process(COMMAND "${CMAKE_COMMAND}" -E env "PATH=${QT_HOST_PATH}/bin;$ENV{PATH}"
+                "${windeployqt_executable}" "${executable_path}"
                 --qtpaths "${qtpaths_executable}"
                 --no-compiler-runtime --no-system-d3d-compiler --no-opengl-sw --no-translations
                 --plugindir "${executable_parent_dir}/plugins"
