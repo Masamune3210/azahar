@@ -22,7 +22,7 @@ constexpr u8 UNITED_STATES_COUNTRY_ID = 49;
 constexpr u8 WASHINGTON_DC_STATE_ID = 2;
 
 constexpr u64_le DEFAULT_USER_TIME_OFFSET = 0;
-constexpr BacklightControls DEFAULT_BACKLIGHT_CONTROLS{0, 2};
+constexpr BacklightControls DEFAULT_BACKLIGHT_CONTROLS{0, 5};
 /**
  * TODO(Subv): Find out what this actually is, these values fix some NaN uniforms in some games,
  * for example Nintendo Zone
@@ -32,7 +32,7 @@ constexpr std::array<float, 8> DEFAULT_STEREO_CAMERA_SETTINGS = {
     62.0f, 289.0f, 76.80000305175781f, 46.08000183105469f,
     10.0f, 5.0f,   55.58000183105469f, 21.56999969482422f,
 };
-constexpr New3dsBacklightControls DEFAULT_NEW_3DS_BACKLIGHT_CONTROLS{{0, 0, 0, 0}, 0, {0, 0, 0}};
+constexpr New3dsBacklightControls DEFAULT_NEW_3DS_BACKLIGHT_CONTROLS{{5, 5, 5, 5}, 0, {0, 0, 0}};
 constexpr u8 DEFAULT_SOUND_OUTPUT_MODE = SOUND_STEREO;
 // NOTE: These two are placeholders. They are randomly generated elsewhere, rather than using fixed
 // constants.

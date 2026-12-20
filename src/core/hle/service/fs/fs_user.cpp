@@ -4,6 +4,8 @@
 
 #include <boost/serialization/string.hpp>
 #include <boost/serialization/unordered_map.hpp>
+#include <algorithm>
+#include <array>
 #include <cryptopp/aes.h>
 #include <cryptopp/cmac.h>
 #include <cryptopp/modes.h>
@@ -977,6 +979,37 @@ void FS_USER::GetNandArchiveResource(Kernel::HLERequestContext& ctx) {
     rb.PushRaw(*resource);
 }
 
+void FS_USER::GetSdmcCid(Kernel::HLERequestContext& ctx) {
+    IPC::RequestParser rp(ctx);
+    const u32 size = rp.Pop<u32>();
+    auto& output_buffer = rp.PopMappedBuffer();
+
+    // All-zeroes dummy SD CID.  Azahar uses all-zeroes for ID0/ID1 in the SDMC path
+    // (Nintendo 3DS/000…/000…), so returning a non-zero CID would produce a SHA-256-
+    // derived ID0 that disagrees with those paths.  All-zeroes is the honest answer
+    // for an emulated device with no real SD card.
+    static constexpr std::array<u8, 0x10> sdmc_cid = {};
+    output_buffer.Write(sdmc_cid.data(), 0, std::min<std::size_t>(size, sdmc_cid.size()));
+
+    IPC::RequestBuilder rb = rp.MakeBuilder(1, 2);
+    rb.Push(ResultSuccess);
+    rb.PushMappedBuffer(output_buffer);
+}
+
+void FS_USER::GetNandCid(Kernel::HLERequestContext& ctx) {
+    IPC::RequestParser rp(ctx);
+    const u32 size = rp.Pop<u32>();
+    auto& output_buffer = rp.PopMappedBuffer();
+
+    // All-zeroes dummy NAND CID, consistent with Azahar's all-zeroes ID0/ID1.
+    static constexpr std::array<u8, 0x10> nand_cid = {};
+    output_buffer.Write(nand_cid.data(), 0, std::min<std::size_t>(size, nand_cid.size()));
+
+    IPC::RequestBuilder rb = rp.MakeBuilder(1, 2);
+    rb.Push(ResultSuccess);
+    rb.PushMappedBuffer(output_buffer);
+}
+
 void FS_USER::CreateExtSaveData(Kernel::HLERequestContext& ctx) {
     // TODO(Subv): Figure out the other parameters.
     IPC::RequestParser rp(ctx);
@@ -1022,6 +1055,138 @@ void FS_USER::DeleteExtSaveData(Kernel::HLERequestContext& ctx) {
     LOG_DEBUG(Service_FS,
               "called, save_low={:08X} save_high={:08X} media_type={:08X} unknown={:08X}",
               info.save_id_low, info.save_id_high, info.media_type, info.unknown);
+}
+
+void FS_USER::EnumerateExtSaveData(Kernel::HLERequestContext& ctx) {
+    IPC::RequestParser rp(ctx);
+    u32 ids_size = rp.Pop<u32>();
+    u8 media_type = rp.Pop<u8>();
+    u32 id_size = rp.Pop<u32>();
+    bool shared = rp.Pop<bool>();
+    auto& output_buffer = rp.PopMappedBuffer();
+
+    u32 max_count = id_size > 0 ? ids_size / id_size : 0;
+    std::vector<u8> output(ids_size);
+    auto result = archives.EnumerateExtSaveData(static_cast<MediaType>(media_type), shared,
+                                                id_size, output.data(), max_count);
+
+    IPC::RequestBuilder rb = rp.MakeBuilder(2, 2);
+    if (result.Failed()) {
+        rb.Push(result.Code());
+        rb.Push<u32>(0);
+    } else {
+        u32 count = result.Unwrap();
+        output_buffer.Write(output.data(), 0, count * id_size);
+        rb.Push(ResultSuccess);
+        rb.Push(count);
+    }
+    rb.PushMappedBuffer(output_buffer);
+
+    LOG_DEBUG(Service_FS, "called, media_type={:02X} shared={} id_size={} ids_size={:08X}",
+              media_type, shared, id_size, ids_size);
+}
+
+void FS_USER::ObsoletedEnumerateExtSaveData(Kernel::HLERequestContext& ctx) {
+    IPC::RequestParser rp(ctx);
+    u32 ids_size = rp.Pop<u32>();
+    u8 media_type = rp.Pop<u8>();
+    auto& output_buffer = rp.PopMappedBuffer();
+
+    constexpr u32 id_size = sizeof(u64);
+    u32 max_count = ids_size / id_size;
+    std::vector<u8> output(ids_size);
+    auto result = archives.EnumerateExtSaveData(static_cast<MediaType>(media_type), false,
+                                                id_size, output.data(), max_count);
+
+    IPC::RequestBuilder rb = rp.MakeBuilder(2, 2);
+    if (result.Failed()) {
+        rb.Push(result.Code());
+        rb.Push<u32>(0);
+    } else {
+        u32 count = result.Unwrap();
+        output_buffer.Write(output.data(), 0, count * id_size);
+        rb.Push(ResultSuccess);
+        rb.Push(count);
+    }
+    rb.PushMappedBuffer(output_buffer);
+
+    LOG_DEBUG(Service_FS, "called, media_type={:02X} ids_size={:08X}", media_type, ids_size);
+}
+
+void FS_USER::ReadExtSaveDataIcon(Kernel::HLERequestContext& ctx) {
+    IPC::RequestParser rp(ctx);
+    ExtSaveDataInfo info = rp.PopRaw<ExtSaveDataInfo>();
+    u32 smdh_size = rp.Pop<u32>();
+    auto& output_buffer = rp.PopMappedBuffer();
+
+    std::vector<u8> icon_data(smdh_size);
+    auto result = archives.ReadExtSaveDataIcon(info, smdh_size, icon_data.data());
+
+    IPC::RequestBuilder rb = rp.MakeBuilder(2, 2);
+    if (result.Failed()) {
+        rb.Push(result.Code());
+        rb.Push<u32>(0);
+    } else {
+        output_buffer.Write(icon_data.data(), 0, *result);
+        rb.Push(ResultSuccess);
+        rb.Push(*result);
+    }
+    rb.PushMappedBuffer(output_buffer);
+
+    LOG_DEBUG(Service_FS, "called, save_low={:08X} save_high={:08X} smdh_size={:08X}",
+              info.save_id_low, info.save_id_high, smdh_size);
+}
+
+void FS_USER::GetExtDataBlockSize(Kernel::HLERequestContext& ctx) {
+    IPC::RequestParser rp(ctx);
+    ExtSaveDataInfo info = rp.PopRaw<ExtSaveDataInfo>();
+
+    auto result = archives.GetExtDataBlockSize(info);
+
+    IPC::RequestBuilder rb = rp.MakeBuilder(6, 0);
+    if (result.Failed()) {
+        rb.Push(result.Code());
+        rb.Push<u32>(0);
+        rb.Push<u32>(0);
+        rb.Push<u32>(0);
+        rb.Push<u32>(0);
+        rb.Push<u32>(0);
+    } else {
+        rb.Push(ResultSuccess);
+        rb.Push(static_cast<u32>(result->total_blocks & 0xFFFFFFFF));
+        rb.Push(static_cast<u32>(result->total_blocks >> 32));
+        rb.Push(static_cast<u32>(result->free_blocks & 0xFFFFFFFF));
+        rb.Push(static_cast<u32>(result->free_blocks >> 32));
+        rb.Push(result->block_size);
+    }
+
+    LOG_DEBUG(Service_FS, "called, save_low={:08X} save_high={:08X}", info.save_id_low,
+              info.save_id_high);
+}
+
+void FS_USER::CheckArchive(Kernel::HLERequestContext& ctx) {
+    IPC::RequestParser rp(ctx);
+    const auto archive_id = rp.PopEnum<FS::ArchiveIdCode>();
+    const auto archivename_type = rp.PopEnum<FileSys::LowPathType>();
+    const auto archivename_size = rp.Pop<u32>();
+    std::vector<u8> archivename = rp.PopStaticBuffer();
+    ASSERT(archivename.size() == archivename_size);
+    const FileSys::Path archive_path(archivename_type, std::move(archivename));
+
+    ClientSlot* slot = GetSessionData(ctx.Session());
+    const ResultVal<ArchiveHandle> handle =
+        archives.OpenArchive(archive_id, archive_path, slot->program_id);
+
+    IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
+    if (handle.Succeeded()) {
+        archives.CloseArchive(*handle);
+        rb.Push(ResultSuccess);
+    } else {
+        rb.Push(handle.Code());
+    }
+
+    LOG_DEBUG(Service_FS, "called, archive_id=0x{:08X} archive_path={}", archive_id,
+              archive_path.DebugStr());
 }
 
 void FS_USER::CardSlotIsInserted(Kernel::HLERequestContext& ctx) {
@@ -1215,6 +1380,31 @@ void FS_USER::GetFormatInfo(Kernel::HLERequestContext& ctx) {
     rb.Push<bool>(format_info->duplicate_data != 0);
 }
 
+void FS_USER::GetSdmcCtrRootPath(Kernel::HLERequestContext& ctx) {
+    IPC::RequestParser rp(ctx);
+    const u32 buffer_size = rp.Pop<u32>(); // in wide characters, including null terminator
+    auto& output_buffer = rp.PopMappedBuffer();
+
+    // Path is /Nintendo 3DS/<ID0>/<ID1>; both IDs are all-zero in the emulator
+    const std::string path = fmt::format("/Nintendo 3DS/{}/{}", SYSTEM_ID, SDCARD_ID);
+
+    LOG_DEBUG(Service_FS, "buffer_size={} path={}", buffer_size, path);
+
+    // Write as UTF-16LE; all characters in this path are ASCII so each code unit is just the byte
+    const u32 chars_to_write = std::min(static_cast<u32>(path.size()), buffer_size - 1);
+    for (u32 i = 0; i < chars_to_write; ++i) {
+        const u16 wc = static_cast<u16>(static_cast<unsigned char>(path[i]));
+        output_buffer.Write(&wc, i * sizeof(u16), sizeof(u16));
+    }
+    if (buffer_size > 0) {
+        const u16 null_char = 0;
+        output_buffer.Write(&null_char, chars_to_write * sizeof(u16), sizeof(u16));
+    }
+
+    IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
+    rb.Push(ResultSuccess);
+}
+
 void FS_USER::GetProductInfo(Kernel::HLERequestContext& ctx) {
     IPC::RequestParser rp(ctx);
 
@@ -1343,6 +1533,34 @@ void FS_USER::GetNumSeeds(Kernel::HLERequestContext& ctx) {
     rb.Push<u32>(FileSys::GetSeedCount());
 }
 
+void FS_USER::ListSeeds(Kernel::HLERequestContext& ctx) {
+    IPC::RequestParser rp(ctx);
+    const u32 max_count = rp.Pop<u32>();
+    auto& output_buffer = rp.PopMappedBuffer();
+
+    FileSys::SeedDB db;
+    std::vector<u64_le> seed_title_ids;
+    if (db.Load()) {
+        const u32 count = std::min(max_count, static_cast<u32>(db.seeds.size()));
+        seed_title_ids.reserve(count);
+        for (u32 i = 0; i < count; ++i) {
+            seed_title_ids.push_back(db.seeds[i].title_id);
+        }
+        if (!seed_title_ids.empty()) {
+            output_buffer.Write(seed_title_ids.data(), 0,
+                                seed_title_ids.size() * sizeof(seed_title_ids[0]));
+        }
+    }
+
+    IPC::RequestBuilder rb = rp.MakeBuilder(2, 2);
+    rb.Push(ResultSuccess);
+    rb.Push<u32>(static_cast<u32>(seed_title_ids.size()));
+    rb.PushMappedBuffer(output_buffer);
+
+    LOG_DEBUG(Service_FS, "called, max_count={} returned={}", max_count,
+              seed_title_ids.size());
+}
+
 void FS_USER::AddSeed(Kernel::HLERequestContext& ctx) {
     IPC::RequestParser rp(ctx);
     u64 title_id{rp.Pop<u64>()};
@@ -1407,6 +1625,28 @@ void FS_USER::GetUnknown0x80Data(Kernel::HLERequestContext& ctx) {
     rb.PushRaw(unknown_data);
 
     LOG_WARNING(Service_FS, "(STUBBED) title_id={:016X}", title_id);
+}
+
+void FS_USER::GetNumTitleTags(Kernel::HLERequestContext& ctx) {
+    IPC::RequestParser rp(ctx);
+    IPC::RequestBuilder rb = rp.MakeBuilder(2, 0);
+    rb.Push(ResultSuccess);
+    rb.Push<u32>(0);
+
+    LOG_DEBUG(Service_FS, "(STUBBED) returning no title tags");
+}
+
+void FS_USER::ListTitleTags(Kernel::HLERequestContext& ctx) {
+    IPC::RequestParser rp(ctx);
+    const u32 max_count = rp.Pop<u32>();
+    auto& output_buffer = rp.PopMappedBuffer();
+
+    IPC::RequestBuilder rb = rp.MakeBuilder(2, 2);
+    rb.Push(ResultSuccess);
+    rb.Push<u32>(0);
+    rb.PushMappedBuffer(output_buffer);
+
+    LOG_DEBUG(Service_FS, "(STUBBED) max_count={} returned=0", max_count);
 }
 
 void FS_USER::ObsoletedSetSaveDataSecureValue(Kernel::HLERequestContext& ctx) {
@@ -1826,8 +2066,8 @@ FS_USER::FS_USER(Core::System& system)
         {0x0816, nullptr, "GetSdmcFatfsError"},
         {0x0817, &FS_USER::IsSdmcDetected, "IsSdmcDetected"},
         {0x0818, &FS_USER::IsSdmcWriteable, "IsSdmcWritable"},
-        {0x0819, nullptr, "GetSdmcCid"},
-        {0x081A, nullptr, "GetNandCid"},
+        {0x0819, &FS_USER::GetSdmcCid, "GetSdmcCid"},
+        {0x081A, &FS_USER::GetNandCid, "GetNandCid"},
         {0x081B, nullptr, "GetSdmcSpeedInfo"},
         {0x081C, nullptr, "GetNandSpeedInfo"},
         {0x081D, nullptr, "GetSdmcLog"},
@@ -1852,7 +2092,7 @@ FS_USER::FS_USER(Core::System& system)
         {0x0830, &FS_USER::ObsoletedCreateExtSaveData, "Obsoleted_3_0_CreateExtSaveData"},
         {0x0831, nullptr, "CreateSharedExtSaveData"},
         {0x0832, nullptr, "ReadExtSaveDataIcon"},
-        {0x0833, nullptr, "EnumerateExtSaveData"},
+        {0x0833, &FS_USER::ObsoletedEnumerateExtSaveData, "Obsoleted_3_0_EnumerateExtSaveData"},
         {0x0834, nullptr, "EnumerateSharedExtSaveData"},
         {0x0835, &FS_USER::ObsoletedDeleteExtSaveData, "Obsoleted_3_0_DeleteExtSaveData"},
         {0x0836, nullptr, "DeleteSharedExtSaveData"},
@@ -1873,7 +2113,7 @@ FS_USER::FS_USER(Core::System& system)
         {0x0845, &FS_USER::GetFormatInfo, "GetFormatInfo"},
         {0x0846, nullptr, "GetLegacyRomHeader2"},
         {0x0847, nullptr, "FormatCtrCardUserSaveData"},
-        {0x0848, nullptr, "GetSdmcCtrRootPath"},
+        {0x0848, &FS_USER::GetSdmcCtrRootPath, "GetSdmcCtrRootPath"},
         {0x0849, &FS_USER::GetArchiveResource, "GetArchiveResource"},
         {0x084A, &FS_USER::ExportIntegrityVerificationSeed, "ExportIntegrityVerificationSeed"},
         {0x084B, nullptr, "ImportIntegrityVerificationSeed"},
@@ -1884,9 +2124,9 @@ FS_USER::FS_USER(Core::System& system)
         {0x0850, nullptr, "GetSpecialFileSize"},
         {0x0851, &FS_USER::CreateExtSaveData, "CreateExtSaveData"},
         {0x0852, &FS_USER::DeleteExtSaveData, "DeleteExtSaveData"},
-        {0x0853, nullptr, "ReadExtSaveDataIcon"},
-        {0x0854, nullptr, "GetExtDataBlockSize"},
-        {0x0855, nullptr, "EnumerateExtSaveData"},
+        {0x0853, &FS_USER::ReadExtSaveDataIcon, "ReadExtSaveDataIcon"},
+        {0x0854, &FS_USER::GetExtDataBlockSize, "GetExtDataBlockSize"},
+        {0x0855, &FS_USER::EnumerateExtSaveData, "EnumerateExtSaveData"},
         {0x0856, &FS_USER::CreateSystemSaveData, "CreateSystemSaveData"},
         {0x0857, &FS_USER::DeleteSystemSaveData, "DeleteSystemSaveData"},
         {0x0858, nullptr, "StartDeviceMoveAsSource"},
@@ -1910,14 +2150,18 @@ FS_USER::FS_USER(Core::System& system)
         {0x086A, nullptr, "ReadNandReport"},
         {0x086E, &FS_USER::SetThisSaveDataSecureValue, "SetThisSaveDataSecureValue" },
         {0x086F, &FS_USER::GetThisSaveDataSecureValue, "GetThisSaveDataSecureValue" },
+        {0x0870, &FS_USER::CheckArchive, "CheckArchive"},
         {0x0875, &FS_USER::SetSaveDataSecureValue, "SetSaveDataSecureValue" },
         {0x0876, &FS_USER::GetSaveDataSecureValue, "GetSaveDataSecureValue" },
         {0x087A, &FS_USER::AddSeed, "AddSeed"},
         {0x087B, &FS_USER::GetSeed, "GetSeed"},
         {0x087C, &FS_USER::DeleteSeed, "GetSeed"},
         {0x087D, &FS_USER::GetNumSeeds, "GetNumSeeds"},
+        {0x087E, &FS_USER::ListSeeds, "ListSeeds"},
         {0x0880, &FS_USER::SetUnknown0x80Data, "SetUnknown0x80Data"},
         {0x0881, &FS_USER::GetUnknown0x80Data, "GetUnknown0x80Data"},
+        {0x0883, &FS_USER::GetNumTitleTags, "GetNumTitleTags"},
+        {0x0884, &FS_USER::ListTitleTags, "ListTitleTags"},
         {0x0886, nullptr, "CheckUpdatedDat"},
         // clang-format on
     };

@@ -22,6 +22,7 @@ AC_I::AC_I(std::shared_ptr<Module> ac) : Module::Interface(std::move(ac), "ac:i"
         {0x000E, nullptr, "GetCurrentAPInfo"},
         {0x0010, nullptr, "GetCurrentNZoneInfo"},
         {0x0011, nullptr, "GetNZoneApNumService"},
+        {0x0014, &AC_I::GetConnectingLocation, "GetConnectingLocation"},
         {0x001D, nullptr, "ScanAPs"},
         {0x0024, nullptr, "AddDenyApType"},
         {0x0027, &AC_I::GetInfraPriority, "GetInfraPriority"},
@@ -32,6 +33,10 @@ AC_I::AC_I(std::shared_ptr<Module> ac) : Module::Interface(std::move(ac), "ac:i"
         {0x003C, nullptr, "GetAPSSIDList"},
         {0x003E, &AC_I::IsConnected, "IsConnected"},
         {0x0040, &AC_I::SetClientVersion, "SetClientVersion"},
+        {0x0401, &AC_I::LoadNetworkSetting, "LoadNetworkSetting"},
+        {0x040F, &AC_I::GetNetworkWirelessEssidSecuritySsid, "GetNetworkWirelessEssidSecuritySsid"},
+        {0x0413, &AC_I::GetNetworkWirelessEssidSecurityMode, "GetNetworkWirelessEssidSecurityMode"},
+        {0x0415, &AC_I::GetNetworkWirelessEssidPassphrase, "GetNetworkWirelessEssidPassphrase"},
         // clang-format on
     };
     RegisterHandlers(functions);

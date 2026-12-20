@@ -412,6 +412,28 @@ private:
     void GetNandArchiveResource(Kernel::HLERequestContext& ctx);
 
     /**
+     * FS_User::GetSdmcCid service function
+     *  Inputs:
+     *      1 : Output buffer size (must be 0x10)
+     *      2 : (size << 4) | 0xC  (mapped write buffer descriptor)
+     *      3 : Output buffer pointer
+     *  Outputs:
+     *      1 : Result code
+     */
+    void GetSdmcCid(Kernel::HLERequestContext& ctx);
+
+    /**
+     * FS_User::GetNandCid service function
+     *  Inputs:
+     *      1 : Output buffer size (must be 0x10)
+     *      2 : (size << 4) | 0xC  (mapped write buffer descriptor)
+     *      3 : Output buffer pointer
+     *  Outputs:
+     *      1 : Result code
+     */
+    void GetNandCid(Kernel::HLERequestContext& ctx);
+
+    /**
      * FS_User::CreateExtSaveData service function
      *  Inputs:
      *      0 : 0x08510242
@@ -442,6 +464,73 @@ private:
      *      1 : Result of function, 0 on success, otherwise error code
      */
     void DeleteExtSaveData(Kernel::HLERequestContext& ctx);
+
+    /**
+     * FS_User::EnumerateExtSaveData service function (0x08550102)
+     *  Inputs:
+     *      1 : Output IDs buffer size in bytes
+     *      2 : Media type (NAND / SDMC)
+     *      3 : ID entry size (4 or 8)
+     *      4 : Shared flag (0 = normal, 1 = shared)
+     *      5 : (IDs buffer size << 4) | 0xC
+     *      6 : Pointer to output IDs buffer
+     *  Outputs:
+     *      1 : Result of function, 0 on success, otherwise error code
+     *      2 : Number of IDs written
+     */
+    void EnumerateExtSaveData(Kernel::HLERequestContext& ctx);
+
+    /**
+     * FS_User::Obsoleted_3_0_EnumerateExtSaveData service function (0x08330082)
+     *  Inputs:
+     *      1 : Output IDs buffer size in bytes
+     *      2 : Media type (NAND / SDMC)
+     *      3 : (IDs buffer size << 4) | 0xC
+     *      4 : Pointer to output IDs buffer
+     *  Outputs:
+     *      1 : Result of function, 0 on success, otherwise error code
+     *      2 : Number of IDs written
+     */
+    void ObsoletedEnumerateExtSaveData(Kernel::HLERequestContext& ctx);
+
+    /**
+     * FS_User::ReadExtSaveDataIcon service function (0x08530142)
+     *  Inputs:
+     *      1-4 : ExtSaveDataInfo
+     *      5 : SMDH buffer size
+     *      6 : (SMDH size << 4) | 0xC
+     *      7 : Pointer to output SMDH buffer
+     *  Outputs:
+     *      1 : Result of function, 0 on success, otherwise error code
+     *      2 : Bytes read
+     */
+    void ReadExtSaveDataIcon(Kernel::HLERequestContext& ctx);
+
+    /**
+     * FS_User::GetExtDataBlockSize service function (0x08540100)
+     *  Inputs:
+     *      1-4 : ExtSaveDataInfo
+     *  Outputs:
+     *      1 : Result of function, 0 on success, otherwise error code
+     *      2-3 : Total blocks (u64)
+     *      4-5 : Free blocks (u64)
+     *      6 : Block size (u32)
+     */
+    void GetExtDataBlockSize(Kernel::HLERequestContext& ctx);
+
+    /**
+     * FS_User::CheckArchive service function (0x087000C2)
+     * Checks whether the specified archive exists and is accessible.
+     *  Inputs:
+     *      1 : Archive ID code
+     *      2 : Archive path type (LowPathType)
+     *      3 : Archive path size
+     *      4 : Static buffer descriptor
+     *      5 : Archive path pointer
+     *  Outputs:
+     *      1 : Result of function, 0 on success, otherwise error code
+     */
+    void CheckArchive(Kernel::HLERequestContext& ctx);
 
     /**
      * FS_User::CardSlotIsInserted service function.
@@ -570,6 +659,20 @@ private:
     void GetFormatInfo(Kernel::HLERequestContext& ctx);
 
     /**
+     * FS_User::GetSdmcCtrRootPath service function (0x08480042).
+     * Retrieves the /Nintendo 3DS/<ID0>/<ID1> path as a UTF-16LE wide string.
+     *  Inputs:
+     *      0 : 0x08480042
+     *      1 : Buffer size in wide characters (including null terminator)
+     *      2 : (bytesize << 4) | 0xC  (output buffer descriptor)
+     *      3 : Output buffer pointer
+     *  Outputs:
+     *      0 : Header code
+     *      1 : Result code
+     */
+    void GetSdmcCtrRootPath(Kernel::HLERequestContext& ctx);
+
+    /**
      * FS_User::GetProductInfo service function.
      *  Inputs:
      *      0 : 0x082E0040
@@ -663,9 +766,15 @@ private:
      */
     void GetNumSeeds(Kernel::HLERequestContext& ctx);
 
+    void ListSeeds(Kernel::HLERequestContext& ctx);
+
     void SetUnknown0x80Data(Kernel::HLERequestContext& ctx);
 
     void GetUnknown0x80Data(Kernel::HLERequestContext& ctx);
+
+    void GetNumTitleTags(Kernel::HLERequestContext& ctx);
+
+    void ListTitleTags(Kernel::HLERequestContext& ctx);
 
     /**
      * FS_User::SetSaveDataSecureValue service function.

@@ -142,6 +142,15 @@ void ThrowUnexpectedDescriptor(const char* expected, u32 descriptor) {
         fmt::format("got 0x{:08X} but a {} descriptor was expected", descriptor, expected));
 }
 
+void HLERequestContext::WakeAfterAsync(s64 sleep_for) {
+    if (kernel.IsShuttingDown()) {
+        kernel.ReportAsyncState(false);
+        return;
+    }
+
+    thread->WakeAfterDelay(sleep_for, true);
+}
+
 std::shared_ptr<Object> HLERequestContext::GetIncomingHandle(u32 id_from_cmdbuf) const {
     if (id_from_cmdbuf >= request_handles.size()) {
         throw MalformedRequest(fmt::format("handle id {} out of range", id_from_cmdbuf));

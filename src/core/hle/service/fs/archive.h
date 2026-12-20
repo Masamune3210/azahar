@@ -47,6 +47,8 @@ enum class ArchiveIdCode : u32 {
     NANDRO = 0x1234567E,
     NANDROW = 0x1234567F,
     NCCH = 0x2345678A,
+    NANDCTRFS = 0x567890AB,
+    NANDTWLFS = 0x567890AE,
     OtherSaveDataGeneral = 0x567890B2,
     OtherSaveDataPermitted = 0x567890B4,
 };
@@ -264,6 +266,39 @@ public:
      * @return Result 0 on success or the corresponding code on error
      */
     Result DeleteExtSaveData(MediaType media_type, u8 unknown, u32 high, u32 low);
+
+    /**
+     * Enumerates ExtSaveData IDs for the specified media type
+     * @param media_type The media type to enumerate (NAND / SDMC)
+     * @param shared Whether to enumerate shared (NAND) ext save data
+     * @param entry_size Size of each ID entry in bytes (4 or 8)
+     * @param output Output buffer to write IDs into
+     * @param max_count Maximum number of IDs to write
+     * @return Number of IDs written on success, or error code
+     */
+    ResultVal<u32> EnumerateExtSaveData(MediaType media_type, bool shared, u32 entry_size,
+                                        u8* output, u32 max_count);
+
+    /**
+     * Reads the SMDH icon from the specified ExtSaveData archive
+     * @param info ExtSaveData archive identifier
+     * @param buffer_size Maximum bytes to read into buffer
+     * @param buffer Output buffer for icon data
+     * @return Number of bytes read on success, or error code
+     */
+    ResultVal<u32> ReadExtSaveDataIcon(const ExtSaveDataInfo& info, u32 buffer_size, u8* buffer);
+
+    /**
+     * Returns block usage information for the specified ExtSaveData archive
+     * @param info ExtSaveData archive identifier
+     * @return Block info on success, or error code
+     */
+    struct ExtDataBlockInfo {
+        u64 total_blocks;
+        u64 free_blocks;
+        u32 block_size;
+    };
+    ResultVal<ExtDataBlockInfo> GetExtDataBlockSize(const ExtSaveDataInfo& info);
 
     /**
      * Deletes the SystemSaveData archive folder for the specified save data id

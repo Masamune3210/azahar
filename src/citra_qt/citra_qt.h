@@ -260,6 +260,7 @@ private:
                             const std::string& arguments, const std::string& categories,
                             const std::string& keywords, const std::string& name,
                             const bool& skip_tryexec);
+    void SyncManagedShortcuts();
 
     void ShowCommandOutput(std::string title, std::string message);
 
@@ -277,9 +278,11 @@ private slots:
     void OnGameListRemovePlayTimeData(u64 program_id);
     void OnGameListCreateShortcut(u64 program_id, const std::string& game_path,
                                   GameListShortcutTarget target);
+    void OnGameListCreateShortcutForAllGames(GameListShortcutTarget target);
     void OnGameListDumpRomFS(QString game_path, u64 program_id);
     void OnGameListOpenDirectory(const QString& directory);
     void OnGameListAddDirectory();
+    void OnRefreshGameList();
     void OnGameListShowList(bool show);
     void OnGameListOpenPerGameProperties(const QString& file);
     void OnConfigurePerGame();
@@ -394,6 +397,7 @@ private:
     bool show_artic_label = false;
     QLabel* loading_shaders_label = nullptr;
     QLabel* artic_traffic_label = nullptr;
+    QLabel* network_traffic_label = nullptr;
     QLabel* emu_speed_label = nullptr;
     QLabel* game_fps_label = nullptr;
     QLabel* emu_frametime_label = nullptr;

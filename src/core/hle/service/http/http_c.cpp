@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <mutex>
+#include <thread>
 #include <tuple>
 #include <unordered_map>
 #include <boost/algorithm/string/replace.hpp>
@@ -18,7 +19,6 @@
 #include "common/file_util.h"
 #include "common/scope_exit.h"
 #include "common/string_util.h"
-#include "common/web_util.h"
 #include "core/core.h"
 #include "core/file_sys/archive_ncch.h"
 #include "core/file_sys/file_backend.h"
@@ -116,6 +116,53 @@ constexpr Result ErrorInvalidPostDataEncoding = // 0xD8A0A035
 constexpr Result ErrorIncompatibleSendPostData = // 0xD8A0A036
     Result(ErrCodes::IncompatibleSendPostData, ErrorModule::HTTP, ErrorSummary::InvalidState,
            ErrorLevel::Permanent);
+
+// Splits URL into its components. Example: https://citra-emu.org:443/index.html
+// is_https: true; host: citra-emu.org; port: 443; path: /index.html
+static URLInfo SplitUrl(const std::string& url) {
+    const std::string prefix = "://";
+    constexpr int default_http_port = 80;
+    constexpr int default_https_port = 443;
+
+    std::string host;
+    int port = -1;
+    std::string path;
+
+    const auto scheme_end = url.find(prefix);
+    const auto prefix_end = scheme_end == std::string::npos ? 0 : scheme_end + prefix.length();
+    bool is_https = scheme_end != std::string::npos && url.starts_with("https");
+    const auto path_index = url.find("/", prefix_end);
+
+    if (path_index == std::string::npos) {
+        // If no path is specified after the host, set it to "/"
+        host = url.substr(prefix_end);
+        path = "/";
+    } else {
+        host = url.substr(prefix_end, path_index - prefix_end);
+        path = url.substr(path_index);
+    }
+
+    const auto port_start = host.find(":");
+    if (port_start != std::string::npos) {
+        std::string port_str = host.substr(port_start + 1);
+        host = host.substr(0, port_start);
+        char* p_end = nullptr;
+        port = std::strtol(port_str.c_str(), &p_end, 10);
+        if (*p_end) {
+            port = -1;
+        }
+    }
+
+    if (port == -1) {
+        port = is_https ? default_https_port : default_http_port;
+    }
+    return URLInfo{
+        .is_https = is_https,
+        .host = host,
+        .port = port,
+        .path = path,
+    };
+}
 
 static std::size_t WriteHeaders(httplib::Stream& stream,
                                 std::span<const Context::RequestHeader> headers) {
@@ -259,6 +306,17 @@ void Context::Cancel() {
     }
     body_cv.notify_all();
     finish_post_data.Set();
+    {
+        std::lock_guard lock(cancel_mutex);
+        if (cancel_stop_fn) {
+            cancel_stop_fn();
+        }
+    }
+    {
+        std::lock_guard lock(stream_mutex);
+        state = RequestState::Completed;
+    }
+    stream_cv.notify_all();
 }
 
 bool Context::OnResponseHeaders() {
@@ -379,7 +437,7 @@ Context::ReceiveResult Context::ReceiveBody(std::size_t size,
 void Context::MakeRequest() {
     ASSERT(state == RequestState::NotStarted);
 
-    state = RequestState::SendingRequest;
+    state = RequestState::ConnectingToServer;
 
     static const std::unordered_map<RequestMethod, std::string> request_method_strings{
         {RequestMethod::Get, "GET"},       {RequestMethod::Post, "POST"},
@@ -388,25 +446,36 @@ void Context::MakeRequest() {
         {RequestMethod::PutEmpty, "PUT"},
     };
 
-    Common::URLInfo url_info = Common::SplitUrl(url);
+    URLInfo url_info = SplitUrl(url);
 
     httplib::Request request;
     std::vector<Context::RequestHeader> pending_headers;
     request.method = request_method_strings.at(method);
     request.path = url_info.path;
 
-    // Apply URL replacements if any
+    // Apply configured HLE URL replacements before opening the connection.
     url_info.host = url_replacer->Apply(url_info.host);
 
-    request.progress = [this](u64, u64 total) -> bool {
+    request.progress = [this](u64 current, u64 total) -> bool {
+        current_download_size_bytes = current;
         total_download_size_bytes = total;
         return true;
     };
     request.response_handler = [this](const httplib::Response&) -> bool {
+        try {
+            response_headers_promise.set_value();
+        } catch (const std::future_error&) {
+        }
         return OnResponseHeaders();
     };
     request.content_receiver = [this](const char* data, std::size_t size, u64, u64) -> bool {
-        return OnBodyData(data, size);
+        {
+            std::lock_guard lock(stream_mutex);
+            response.body.append(data, size);
+        }
+        Core::System::GetInstance().ReportNetworkTraffic(size, 0);
+        stream_cv.notify_all();
+        return true;
     };
 
     for (const auto& header : headers) {
@@ -476,7 +545,7 @@ void Context::MakeRequest() {
     }
 }
 
-void Context::MakeRequestNonSSL(httplib::Request& request, const Common::URLInfo& url_info,
+void Context::MakeRequestNonSSL(httplib::Request& request, const URLInfo& url_info,
                                 std::vector<Context::RequestHeader>& pending_headers) {
     httplib::Error error{-1};
     std::unique_ptr<httplib::Client> client =
@@ -487,18 +556,36 @@ void Context::MakeRequestNonSSL(httplib::Request& request, const Common::URLInfo
             return HandleHeaderWrite(pending_headers, strm, httplib_headers);
         });
 
+    {
+        std::lock_guard lock(cancel_mutex);
+        cancel_stop_fn = [ptr = client.get()]() { ptr->stop(); };
+    }
     if (!client->send(request, response, error)) {
-        LOG_ERROR(Service_HTTP, "Request failed: {}: {}", error, httplib::to_string(error));
+        LOG_ERROR(Service_HTTP, "MakeRequestNonSSL failed: error={} ({})", error,
+                  httplib::to_string(error));
+        try {
+            response_headers_promise.set_value();
+        } catch (const std::future_error&) {
+        }
+    }
+    // client->send() is synchronous: by the time it returns (success or failure) the
+    // response body, if any, has already been fully delivered via content_receiver.
+    // Mark the request Completed under stream_mutex so ReceiveData's wait condition
+    // can observe completion atomically with the notify.
+    {
+        std::lock_guard<std::mutex> lock(stream_mutex);
         state = RequestState::Completed;
-    } else {
-        LOG_DEBUG(Service_HTTP, "Request successful");
-        state = RequestState::ReceivingBody;
+    }
+    stream_cv.notify_all();
+    {
+        std::lock_guard lock(cancel_mutex);
+        cancel_stop_fn = nullptr;
     }
 
     FinishTransfer();
 }
 
-void Context::MakeRequestSSL(httplib::Request& request, const Common::URLInfo& url_info,
+void Context::MakeRequestSSL(httplib::Request& request, const URLInfo& url_info,
                              std::vector<Context::RequestHeader>& pending_headers) {
     httplib::Error error{-1};
     X509* cert = nullptr;
@@ -547,20 +634,41 @@ void Context::MakeRequestSSL(httplib::Request& request, const Common::URLInfo& u
             return HandleHeaderWrite(pending_headers, strm, httplib_headers);
         });
 
+    {
+        std::lock_guard lock(cancel_mutex);
+        cancel_stop_fn = [ptr = client.get()]() { ptr->stop(); };
+    }
     if (!client->send(request, response, error)) {
-        LOG_ERROR(Service_HTTP, "Request failed: {}: {}", error, httplib::to_string(error));
+        LOG_ERROR(Service_HTTP, "MakeRequestSSL failed: error={} ({})", error,
+                  httplib::to_string(error));
+        try {
+            response_headers_promise.set_value();
+        } catch (const std::future_error&) {
+        }
+    }
+    // client->send() is synchronous: by the time it returns (success or failure) the
+    // response body, if any, has already been fully delivered via content_receiver.
+    // Mark the request Completed under stream_mutex so ReceiveData's wait condition
+    // can observe completion atomically with the notify.
+    {
+        std::lock_guard<std::mutex> lock(stream_mutex);
         state = RequestState::Completed;
-    } else {
-        LOG_DEBUG(Service_HTTP, "Request successful");
-        state = RequestState::ReceivingBody;
+    }
+    stream_cv.notify_all();
+    {
+        std::lock_guard lock(cancel_mutex);
+        cancel_stop_fn = nullptr;
     }
 
     FinishTransfer();
 }
 
 bool Context::ContentProvider(size_t offset, size_t length, httplib::DataSink& sink) {
+    state = RequestState::SendingRequest;
+
     if (!post_data_raw.empty()) {
         sink.write(post_data_raw.data() + offset, length);
+        Core::System::GetInstance().ReportNetworkTraffic(0, length);
     }
 
     // This state is set after sending the request, even if it hasn't received a response yet
@@ -569,6 +677,8 @@ bool Context::ContentProvider(size_t offset, size_t length, httplib::DataSink& s
 }
 
 bool Context::ChunkedContentProvider(size_t offset, httplib::DataSink& sink) {
+    state = RequestState::SendingRequest;
+
     finish_post_data.Wait();
 
     switch (post_data_type) {
@@ -781,24 +891,33 @@ void HTTP_C::ReceiveDataImpl(Kernel::HLERequestContext& ctx, bool timeout) {
         return;
     }
 
+    async_pending->fetch_add(1, std::memory_order_relaxed);
     ctx.RunAsync(
-        [this, async_data](Kernel::HLERequestContext& ctx) {
+        [this, async_data, sd = async_shutdown, ap = async_pending](Kernel::HLERequestContext& ctx) {
+            SCOPE_EXIT({ ap->fetch_sub(1, std::memory_order_release); });
             Context& http_context = GetContext(async_data->context_handle);
 
-            const auto res = http_context.ReceiveBody(
-                async_data->buffer_size,
-                async_data->timeout
-                    ? std::optional(std::chrono::nanoseconds(async_data->timeout_nanos))
-                    : std::nullopt,
-                async_data->received_data);
-
-            if (res.timed_out) {
-                async_data->async_res = ErrorTimeout;
-            } else {
-                async_data->completed = res.completed;
+            const size_t target =
+                http_context.current_copied_data + async_data->buffer_size;
+            {
+                std::unique_lock<std::mutex> lock(http_context.stream_mutex);
+                const auto ready = [&] {
+                    return http_context.response.body.size() >= target ||
+                           http_context.state == RequestState::Completed;
+                };
+                if (async_data->timeout) {
+                    if (!http_context.stream_cv.wait_for(
+                            lock, std::chrono::nanoseconds(async_data->timeout_nanos), ready)) {
+                        async_data->async_res = ErrorTimeout;
+                    }
+                } else {
+                    http_context.stream_cv.wait(lock, ready);
+                }
             }
-
-            return 0;
+            if (sd->load()) {
+                return -1LL;
+            }
+            return 1'000'000LL;
         },
         [this, async_data](Kernel::HLERequestContext& ctx) {
             IPC::RequestBuilder rb(ctx, static_cast<u16>(ctx.CommandHeader().command_id.Value()), 1,
@@ -810,22 +929,25 @@ void HTTP_C::ReceiveDataImpl(Kernel::HLERequestContext& ctx, bool timeout) {
 
             Context& http_context = GetContext(async_data->context_handle);
 
-            if (!async_data->received_data.empty()) {
-                async_data->buffer->Write(async_data->received_data.data(), 0,
-                                          async_data->received_data.size());
-            }
-            http_context.current_copied_data += async_data->received_data.size();
+            std::lock_guard<std::mutex> lock(http_context.stream_mutex);
+            const bool download_complete = http_context.state == RequestState::Completed;
+            const size_t available =
+                http_context.response.body.size() - http_context.current_copied_data;
+            const size_t to_copy = std::min(available, static_cast<size_t>(async_data->buffer_size));
 
-            if (async_data->completed) {
+            if (to_copy > 0) {
+                async_data->buffer->Write(http_context.response.body.data() +
+                                              http_context.current_copied_data,
+                                          0, to_copy);
+                http_context.current_copied_data += to_copy;
+            }
+
+            if (download_complete && to_copy == available) {
                 http_context.state = RequestState::Completed;
                 rb.Push(ResultSuccess);
             } else {
                 rb.Push(ErrorBufferSmall);
             }
-
-            LOG_DEBUG(Service_HTTP, "Receive: buffer_size={}, total_copied={}, total_body={}",
-                      async_data->buffer_size, http_context.current_copied_data,
-                      http_context.total_download_size_bytes.load());
         });
 }
 
@@ -998,13 +1120,8 @@ void HTTP_C::GetRequestState(Kernel::HLERequestContext& ctx) {
     Context& http_context = GetContext(context_handle);
     RequestState state = http_context.state;
 
-    // When POST data is pending to be set, HTTPC stays in the SendingRequest
-    // state until NotifyFinishSendPostData is called. Most likely HTTPC
-    // already started the HTTP request at this point, has send the headers
-    // and is waiting for the client to set the post body to send.
-    // We cannot do that with httplib so instead fake the state to SendingRequest
-    // if post data is pending. TODO(PabloMK7): Fix if we get a more
-    // flexible HTTP library.
+    // HTTPC reports SendingRequest after BeginRequest while it waits for POST data to be
+    // finalized, even though the host request cannot start until NotifyFinishSendPostData.
     if (state == RequestState::NotStarted && http_context.post_pending_request) {
         state = RequestState::SendingRequest;
     }
@@ -1549,6 +1666,7 @@ void HTTP_C::NotifyFinishSendPostData(Kernel::HLERequestContext& ctx) {
     }
 
     http_context.finish_post_data.Set();
+    http_context.post_pending_request = false;
 
     http_context.current_copied_data = 0;
     http_context.request_future =
@@ -1593,8 +1711,10 @@ void HTTP_C::GetResponseDataImpl(Kernel::HLERequestContext& ctx, bool timeout) {
         return;
     }
 
+    async_pending->fetch_add(1, std::memory_order_relaxed);
     ctx.RunAsync(
-        [this, async_data](Kernel::HLERequestContext& ctx) {
+        [this, async_data, sd = async_shutdown, ap = async_pending](Kernel::HLERequestContext& ctx) {
+            SCOPE_EXIT({ ap->fetch_sub(1, std::memory_order_release); });
             Context& http_context = GetContext(async_data->context_handle);
 
             if (!http_context.WaitForResponseHeaders(
@@ -1604,7 +1724,7 @@ void HTTP_C::GetResponseDataImpl(Kernel::HLERequestContext& ctx, bool timeout) {
                 async_data->async_res = ErrorTimeout;
             }
 
-            return 0;
+            return sd->load() ? -1LL : 0LL;
         },
         [this, async_data](Kernel::HLERequestContext& ctx) {
             IPC::RequestBuilder rb(ctx, 2, 0);
@@ -1685,8 +1805,10 @@ void HTTP_C::GetResponseHeaderImpl(Kernel::HLERequestContext& ctx, bool timeout)
         return;
     }
 
+    async_pending->fetch_add(1, std::memory_order_relaxed);
     ctx.RunAsync(
-        [this, async_data](Kernel::HLERequestContext& ctx) {
+        [this, async_data, sd = async_shutdown, ap = async_pending](Kernel::HLERequestContext& ctx) {
+            SCOPE_EXIT({ ap->fetch_sub(1, std::memory_order_release); });
             Context& http_context = GetContext(async_data->context_handle);
 
             if (!http_context.WaitForResponseHeaders(
@@ -1696,7 +1818,7 @@ void HTTP_C::GetResponseHeaderImpl(Kernel::HLERequestContext& ctx, bool timeout)
                 async_data->async_res = ErrorTimeout;
             }
 
-            return 0;
+            return sd->load() ? -1LL : 0LL;
         },
         [this, async_data](Kernel::HLERequestContext& ctx) {
             IPC::RequestBuilder rb(ctx, static_cast<u16>(ctx.CommandHeader().command_id.Value()), 2,
@@ -1773,17 +1895,16 @@ void HTTP_C::GetResponseStatusCodeImpl(Kernel::HLERequestContext& ctx, bool time
 
     if (timeout) {
         async_data->timeout_nanos = rp.Pop<u64>();
-        LOG_INFO(Service_HTTP, "called, timeout={}", async_data->timeout_nanos);
-    } else {
-        LOG_INFO(Service_HTTP, "called");
     }
 
     if (!PerformStateChecks(ctx, rp, async_data->context_handle)) {
         return;
     }
 
+    async_pending->fetch_add(1, std::memory_order_relaxed);
     ctx.RunAsync(
-        [this, async_data](Kernel::HLERequestContext& ctx) {
+        [this, async_data, sd = async_shutdown, ap = async_pending](Kernel::HLERequestContext& ctx) {
+            SCOPE_EXIT({ ap->fetch_sub(1, std::memory_order_release); });
             Context& http_context = GetContext(async_data->context_handle);
 
             if (!http_context.WaitForResponseHeaders(
@@ -1793,7 +1914,7 @@ void HTTP_C::GetResponseStatusCodeImpl(Kernel::HLERequestContext& ctx, bool time
                 LOG_DEBUG(Service_HTTP, "Status code: {}", "timeout");
                 async_data->async_res = ErrorTimeout;
             }
-            return 0;
+            return sd->load() ? -1LL : 0LL;
         },
         [this, async_data](Kernel::HLERequestContext& ctx) {
             if (async_data->async_res != ResultSuccess) {
@@ -1804,6 +1925,15 @@ void HTTP_C::GetResponseStatusCodeImpl(Kernel::HLERequestContext& ctx, bool time
             }
 
             Context& http_context = GetContext(async_data->context_handle);
+
+            // If headers were never received (send failed before response_handler fired),
+            // status will still be -1; treat that as a connection error.
+            if (http_context.response.status < 0) {
+                IPC::RequestBuilder rb(
+                    ctx, static_cast<u16>(ctx.CommandHeader().command_id.Value()), 1, 0);
+                rb.Push(ErrorStateError);
+                return;
+            }
 
             const u32 response_code = http_context.response.status;
             LOG_DEBUG(Service_HTTP, "Status code: {}, response_code={}", "good", response_code);
@@ -2181,13 +2311,12 @@ void HTTP_C::RegisterURLReplacement(Kernel::HLERequestContext& ctx) {
 void HTTP_C::UnregisterURLReplacement(Kernel::HLERequestContext& ctx) {
     IPC::RequestParser rp(ctx);
     const u32 pattern_size = rp.Pop<u32>();
-
     const std::vector<u8>& pattern_buf = rp.PopStaticBuffer();
 
     std::string pattern(reinterpret_cast<const char*>(pattern_buf.data()),
                         std::min(static_cast<size_t>(pattern_size), pattern_buf.size()));
 
-    bool deleted = url_replacer.DeleteRule(pattern);
+    const bool deleted = url_replacer.DeleteRule(pattern);
     Result res = deleted ? ResultSuccess
                          : Result{ErrorDescription::NotFound, ErrorModule::HTTP,
                                   ErrorSummary::NotFound, ErrorLevel::Info};
@@ -2203,8 +2332,6 @@ void HTTP_C::GetDownloadSizeState(Kernel::HLERequestContext& ctx) {
     IPC::RequestParser rp(ctx);
     const Context::Handle context_handle = rp.Pop<u32>();
 
-    LOG_INFO(Service_HTTP, "called");
-
     const auto* session_data = EnsureSessionInitialized(ctx, rp);
     if (!session_data) {
         return;
@@ -2219,9 +2346,12 @@ void HTTP_C::GetDownloadSizeState(Kernel::HLERequestContext& ctx) {
     u32 content_length = 0;
     if (http_context.ResponseHeadersAvailable()) {
         const auto& headers = http_context.response.headers;
-        const auto& it = headers.find("Content-Length");
+        const auto it = headers.find("Content-Length");
         if (it != headers.end()) {
-            content_length = std::stoi(it->second);
+            try {
+                content_length = static_cast<u32>(std::stoul(it->second));
+            } catch (const std::exception&) {
+            }
         }
     }
 
@@ -2377,10 +2507,166 @@ void HTTP_C::DecryptClCertA() {
     ClCertA.init = true;
 }
 
+void HTTP_C::CreateRootCertChain(Kernel::HLERequestContext& ctx) {
+    IPC::RequestParser rp(ctx);
+
+    auto* session_data = EnsureSessionInitialized(ctx, rp);
+    if (!session_data) {
+        return;
+    }
+
+    auto chain = std::make_shared<RootCertChain>();
+    chain->handle = ++root_cert_chains_counter;
+    chain->session_id = session_data->session_id;
+    root_cert_chains[chain->handle] = chain;
+
+    LOG_DEBUG(Service_HTTP, "called, chain_handle={}", chain->handle);
+
+    IPC::RequestBuilder rb = rp.MakeBuilder(2, 0);
+    rb.Push(ResultSuccess);
+    rb.Push(chain->handle);
+}
+
+void HTTP_C::DestroyRootCertChain(Kernel::HLERequestContext& ctx) {
+    IPC::RequestParser rp(ctx);
+    const RootCertChain::Handle chain_handle = rp.Pop<u32>();
+
+    LOG_DEBUG(Service_HTTP, "called, chain_handle={}", chain_handle);
+
+    auto* session_data = EnsureSessionInitialized(ctx, rp);
+    if (!session_data) {
+        return;
+    }
+
+    root_cert_chains.erase(chain_handle);
+
+    IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
+    rb.Push(ResultSuccess);
+}
+
+void HTTP_C::RootCertChainAddCert(Kernel::HLERequestContext& ctx) {
+    IPC::RequestParser rp(ctx);
+    const RootCertChain::Handle chain_handle = rp.Pop<u32>();
+    const u32 cert_size = rp.Pop<u32>();
+    auto& cert_buffer = rp.PopMappedBuffer();
+
+    LOG_DEBUG(Service_HTTP, "called, chain_handle={}, cert_size={}", chain_handle, cert_size);
+
+    auto* session_data = EnsureSessionInitialized(ctx, rp);
+    if (!session_data) {
+        return;
+    }
+
+    auto it = root_cert_chains.find(chain_handle);
+    if (it == root_cert_chains.end()) {
+        IPC::RequestBuilder rb = rp.MakeBuilder(2, 2);
+        rb.Push(ErrorStateError);
+        rb.Push<u32>(0);
+        rb.PushMappedBuffer(cert_buffer);
+        return;
+    }
+
+    RootCertChain::RootCACert cert;
+    cert.handle = static_cast<u32>(it->second->certificates.size()) + 1;
+    cert.session_id = session_data->session_id;
+    cert.certificate.resize(cert_size);
+    cert_buffer.Read(cert.certificate.data(), 0, cert_size);
+    const u32 cert_handle = cert.handle;
+    it->second->certificates.push_back(std::move(cert));
+
+    IPC::RequestBuilder rb = rp.MakeBuilder(2, 2);
+    rb.Push(ResultSuccess);
+    rb.Push(cert_handle);
+    rb.PushMappedBuffer(cert_buffer);
+}
+
+void HTTP_C::RootCertChainAddDefaultCert(Kernel::HLERequestContext& ctx) {
+    IPC::RequestParser rp(ctx);
+    const RootCertChain::Handle chain_handle = rp.Pop<u32>();
+    const u32 cert_id = rp.Pop<u32>();
+
+    LOG_DEBUG(Service_HTTP, "called, chain_handle={}, cert_id={}", chain_handle, cert_id);
+
+    auto* session_data = EnsureSessionInitialized(ctx, rp);
+    if (!session_data) {
+        return;
+    }
+
+    auto it = root_cert_chains.find(chain_handle);
+    if (it == root_cert_chains.end()) {
+        IPC::RequestBuilder rb = rp.MakeBuilder(2, 0);
+        rb.Push(ErrorStateError);
+        rb.Push<u32>(0);
+        return;
+    }
+
+    RootCertChain::RootCACert cert;
+    cert.handle = static_cast<u32>(it->second->certificates.size()) + 1;
+    cert.session_id = session_data->session_id;
+    const u32 cert_handle = cert.handle;
+    it->second->certificates.push_back(std::move(cert));
+
+    IPC::RequestBuilder rb = rp.MakeBuilder(2, 0);
+    rb.Push(ResultSuccess);
+    rb.Push(cert_handle);
+}
+
+void HTTP_C::RootCertChainRemoveCert(Kernel::HLERequestContext& ctx) {
+    IPC::RequestParser rp(ctx);
+    const RootCertChain::Handle chain_handle = rp.Pop<u32>();
+    const u32 cert_handle = rp.Pop<u32>();
+
+    LOG_DEBUG(Service_HTTP, "called, chain_handle={}, cert_handle={}", chain_handle, cert_handle);
+
+    auto* session_data = EnsureSessionInitialized(ctx, rp);
+    if (!session_data) {
+        return;
+    }
+
+    auto it = root_cert_chains.find(chain_handle);
+    if (it != root_cert_chains.end()) {
+        auto& certs = it->second->certificates;
+        certs.erase(std::remove_if(certs.begin(), certs.end(),
+                                   [cert_handle](const RootCertChain::RootCACert& c) {
+                                       return c.handle == cert_handle;
+                                   }),
+                    certs.end());
+    }
+
+    IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
+    rb.Push(ResultSuccess);
+}
+
+void HTTP_C::SelectRootCertChain(Kernel::HLERequestContext& ctx) {
+    IPC::RequestParser rp(ctx);
+    const Context::Handle context_handle = rp.Pop<u32>();
+    const RootCertChain::Handle chain_handle = rp.Pop<u32>();
+
+    LOG_DEBUG(Service_HTTP, "called, context_handle={}, chain_handle={}", context_handle,
+              chain_handle);
+
+    if (!PerformStateChecks(ctx, rp, context_handle)) {
+        return;
+    }
+
+    Context& http_context = GetContext(context_handle);
+
+    auto it = root_cert_chains.find(chain_handle);
+    if (it == root_cert_chains.end()) {
+        IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
+        rb.Push(ErrorStateError);
+        return;
+    }
+
+    http_context.ssl_config.root_ca_chain = it->second;
+
+    IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
+    rb.Push(ResultSuccess);
+}
+
 URLReplacer::URLReplacer() {
     const std::string path{fmt::format("{}/http_hle_replace_rules.txt",
                                        FileUtil::GetUserPath(FileUtil::UserPath::SysDataDir))};
-
     FileUtil::IOFile f(path, "rb");
     if (!f.IsOpen()) {
         return;
@@ -2390,11 +2676,8 @@ URLReplacer::URLReplacer() {
     std::string replacement;
     while (f.ReadLine(pattern) && f.ReadLine(replacement)) {
         try {
-            rules.push_back(Rule{
-                .regex = boost::regex(pattern),
-                .pattern = pattern,
-                .replacement = replacement,
-            });
+            rules.push_back(Rule{.regex = boost::regex(pattern), .pattern = pattern,
+                                 .replacement = replacement});
         } catch (const boost::regex_error& e) {
             LOG_ERROR(Service_HTTP, "Failed to load HTTP HLE replacement pattern \"{}\": {}",
                       pattern, e.what());
@@ -2413,12 +2696,9 @@ bool URLReplacer::HasRule(const std::string& pattern) {
 
 bool URLReplacer::AddRule(const std::string& pattern, const std::string& replacement) {
     try {
-        rules.push_back(Rule{
-            .regex = boost::regex(pattern),
-            .pattern = pattern,
-            .replacement = replacement,
-        });
-    } catch (const boost::regex_error& e) {
+        rules.push_back(Rule{.regex = boost::regex(pattern), .pattern = pattern,
+                             .replacement = replacement});
+    } catch (const boost::regex_error&) {
         return false;
     }
     return true;
@@ -2426,44 +2706,37 @@ bool URLReplacer::AddRule(const std::string& pattern, const std::string& replace
 
 bool URLReplacer::DeleteRule(const std::string& pattern) {
     const auto old_size = rules.size();
-
     std::erase_if(rules, [&](const Rule& rule) { return rule.pattern == pattern; });
-
     return rules.size() != old_size;
 }
 
 std::string URLReplacer::Apply(const std::string& url) const {
     std::string result = url;
-
     for (const auto& rule : rules) {
         if (boost::regex_search(result, rule.regex)) {
             result = boost::regex_replace(result, rule.regex, rule.replacement,
                                           boost::match_default | boost::format_all);
-            LOG_WARNING(Service_HTTP, "rule \"{}\" has replaced URL \"{}\" to \"{}\"", rule.pattern,
-                        url, result);
+            LOG_WARNING(Service_HTTP, "rule \"{}\" has replaced URL \"{}\" to \"{}\"",
+                        rule.pattern, url, result);
             break;
         }
     }
-
     return result;
 }
 
 bool URLReplacer::Save() {
     const std::string path{fmt::format("{}/http_hle_replace_rules.txt",
                                        FileUtil::GetUserPath(FileUtil::UserPath::SysDataDir))};
-
     FileUtil::IOFile f(path, "wb");
-
     for (const auto& rule : rules) {
-        if ((f.WriteLine(rule.pattern) != rule.pattern.size() + 1) ||
-            (f.WriteLine(rule.replacement) != rule.replacement.size() + 1)) {
+        if (f.WriteLine(rule.pattern) != rule.pattern.size() + 1 ||
+            f.WriteLine(rule.replacement) != rule.replacement.size() + 1) {
             LOG_ERROR(Service_HTTP, "failed to write URL replacement rules");
             f.Close();
             FileUtil::Delete(path);
             return false;
         }
     }
-
     return true;
 }
 
@@ -2507,18 +2780,18 @@ HTTP_C::HTTP_C() : ServiceFramework("http:C", 32) {
         {0x0023, &HTTP_C::GetResponseStatusCodeTimeout, "GetResponseStatusCodeTimeout"},
         {0x0024, &HTTP_C::AddTrustedRootCA, "AddTrustedRootCA"},
         {0x0025, &HTTP_C::AddDefaultCert, "AddDefaultCert"},
-        {0x0026, nullptr, "SelectRootCertChain"},
+        {0x0026, &HTTP_C::SelectRootCertChain, "SelectRootCertChain"},
         {0x0027, nullptr, "SetClientCert"},
         {0x0028, &HTTP_C::SetDefaultClientCert, "SetDefaultClientCert"},
         {0x0029, &HTTP_C::SetClientCertContext, "SetClientCertContext"},
         {0x002A, &HTTP_C::GetSSLError, "GetSSLError"},
         {0x002B, &HTTP_C::SetSSLOpt, "SetSSLOpt"},
         {0x002C, nullptr, "SetSSLClearOpt"},
-        {0x002D, nullptr, "CreateRootCertChain"},
-        {0x002E, nullptr, "DestroyRootCertChain"},
-        {0x002F, nullptr, "RootCertChainAddCert"},
-        {0x0030, nullptr, "RootCertChainAddDefaultCert"},
-        {0x0031, nullptr, "RootCertChainRemoveCert"},
+        {0x002D, &HTTP_C::CreateRootCertChain, "CreateRootCertChain"},
+        {0x002E, &HTTP_C::DestroyRootCertChain, "DestroyRootCertChain"},
+        {0x002F, &HTTP_C::RootCertChainAddCert, "RootCertChainAddCert"},
+        {0x0030, &HTTP_C::RootCertChainAddDefaultCert, "RootCertChainAddDefaultCert"},
+        {0x0031, &HTTP_C::RootCertChainRemoveCert, "RootCertChainRemoveCert"},
         {0x0032, &HTTP_C::OpenClientCertContext, "OpenClientCertContext"},
         {0x0033, &HTTP_C::OpenDefaultClientCertContext, "OpenDefaultClientCertContext"},
         {0x0034, &HTTP_C::CloseClientCertContext, "CloseClientCertContext"},
@@ -2538,8 +2811,12 @@ HTTP_C::HTTP_C() : ServiceFramework("http:C", 32) {
 }
 
 HTTP_C::~HTTP_C() {
+    *async_shutdown = true;
     for (auto& [_, context] : contexts) {
         context->Cancel();
+    }
+    while (async_pending->load(std::memory_order_acquire) > 0) {
+        std::this_thread::yield();
     }
     contexts.clear();
 }

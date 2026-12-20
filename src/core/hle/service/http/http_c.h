@@ -6,6 +6,7 @@
 
 #include <chrono>
 #include <condition_variable>
+#include <functional>
 #include <future>
 #include <memory>
 #include <mutex>
@@ -25,7 +26,6 @@
 #include <boost/serialization/weak_ptr.hpp>
 #include <httplib.h>
 #include "common/thread.h"
-#include "common/web_util.h"
 #include "core/hle/ipc_helpers.h"
 #include "core/hle/kernel/shared_memory.h"
 #include "core/hle/service/service.h"
@@ -62,8 +62,6 @@ enum class RequestState : u8 {
     ConnectingToServer = 0x5,
 
     /// Request in progress, sending HTTP request.
-    /// HTTPC stays in this state when there is POST
-    /// data pending.
     SendingRequest = 0x6,
 
     // Request in progress, receiving HTTP response and headers.
@@ -96,6 +94,13 @@ enum class PostDataType : u8 {
 
 enum class ClientCertID : u32 {
     Default = 0x40, // Default client cert
+};
+
+struct URLInfo {
+    bool is_https;
+    std::string host;
+    int port;
+    std::string path;
 };
 
 /// Represents a client certificate along with its private key, stored as a byte array of DER data.
@@ -166,7 +171,6 @@ class URLReplacer {
 private:
     struct Rule {
         boost::regex regex;
-
         std::string pattern;
         std::string replacement;
     };
@@ -180,7 +184,6 @@ public:
     bool AddRule(const std::string& pattern, const std::string& replacement);
     bool DeleteRule(const std::string& pattern);
     std::string Apply(const std::string& url) const;
-
     bool Save();
 };
 
@@ -298,7 +301,7 @@ public:
     SSLConfig ssl_config{};
     std::vector<RequestHeader> headers;
     const ClCertAData* clcert_data;
-    const URLReplacer* url_replacer;
+    const URLReplacer* url_replacer = nullptr;
     bool post_data_added = false;
     bool post_pending_request = false;
     Params post_data;
@@ -319,6 +322,12 @@ public:
     };
 
     std::future<void> request_future;
+    std::promise<void> response_headers_promise;
+    std::future<void> response_headers_future{response_headers_promise.get_future()};
+    std::mutex cancel_mutex;
+    std::function<void()> cancel_stop_fn;
+    std::mutex stream_mutex;
+    std::condition_variable stream_cv;
     std::atomic<u64> current_download_size_bytes{};
     std::atomic<u64> total_download_size_bytes{};
     std::size_t current_copied_data{};
@@ -345,9 +354,9 @@ public:
     void ParseAsciiPostData();
     std::string ParseMultipartFormData();
     void MakeRequest();
-    void MakeRequestNonSSL(httplib::Request& request, const Common::URLInfo& url_info,
+    void MakeRequestNonSSL(httplib::Request& request, const URLInfo& url_info,
                            std::vector<Context::RequestHeader>& pending_headers);
-    void MakeRequestSSL(httplib::Request& request, const Common::URLInfo& url_info,
+    void MakeRequestSSL(httplib::Request& request, const URLInfo& url_info,
                         std::vector<Context::RequestHeader>& pending_headers);
     bool ContentProvider(size_t offset, size_t length, httplib::DataSink& sink);
     bool ChunkedContentProvider(size_t offset, httplib::DataSink& sink);
@@ -905,6 +914,13 @@ private:
      */
     void CloseClientCertContext(Kernel::HLERequestContext& ctx);
 
+    void CreateRootCertChain(Kernel::HLERequestContext& ctx);
+    void DestroyRootCertChain(Kernel::HLERequestContext& ctx);
+    void RootCertChainAddCert(Kernel::HLERequestContext& ctx);
+    void RootCertChainAddDefaultCert(Kernel::HLERequestContext& ctx);
+    void RootCertChainRemoveCert(Kernel::HLERequestContext& ctx);
+    void SelectRootCertChain(Kernel::HLERequestContext& ctx);
+
     /**
      * HTTP_C::SetKeepAlive service function
      *  Inputs:
@@ -934,7 +950,6 @@ private:
     void Finalize(Kernel::HLERequestContext& ctx);
 
     void RegisterURLReplacement(Kernel::HLERequestContext& ctx);
-
     void UnregisterURLReplacement(Kernel::HLERequestContext& ctx);
 
     [[nodiscard]] SessionData* EnsureSessionInitialized(Kernel::HLERequestContext& ctx,
@@ -958,6 +973,9 @@ private:
     /// The next handle number to use when a new ClientCert context is created.
     ClientCertContext::Handle client_certs_counter = 0;
 
+    /// The next handle number to use when a new RootCertChain is created.
+    RootCertChain::Handle root_cert_chains_counter = 0;
+
     /// Global list of HTTP contexts currently opened.
     std::unordered_map<Context::Handle, std::shared_ptr<Context>> contexts;
 
@@ -975,9 +993,15 @@ private:
     /// Global list of  ClientCert contexts currently opened.
     std::unordered_map<ClientCertContext::Handle, std::shared_ptr<ClientCertContext>> client_certs;
 
-    ClCertAData ClCertA;
+    /// Global list of RootCertChains currently opened.
+    std::unordered_map<RootCertChain::Handle, std::shared_ptr<RootCertChain>> root_cert_chains;
 
+    ClCertAData ClCertA;
     URLReplacer url_replacer;
+
+    // Shutdown synchronization: set flag and wait for in-flight RunAsync lambdas in destructor.
+    std::shared_ptr<std::atomic<bool>> async_shutdown{std::make_shared<std::atomic<bool>>(false)};
+    std::shared_ptr<std::atomic<int>> async_pending{std::make_shared<std::atomic<int>>(0)};
 
 private:
     template <class Archive>

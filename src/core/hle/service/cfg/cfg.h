@@ -321,7 +321,7 @@ public:
          *  Outputs:
          *      1 : Result of function, 0 on success, otherwise error code
          *      2 : 0 if the system is a Nintendo 2DS, 1 otherwise
-         */
+        */
         void GetModelNintendo2DS(Kernel::HLERequestContext& ctx);
 
         void TranslateCountryInfo(Kernel::HLERequestContext& ctx);
@@ -376,6 +376,7 @@ public:
          *      1 : Result of function, 0 on success, otherwise error code
          */
         void UpdateConfigNANDSavegame(Kernel::HLERequestContext& ctx);
+        void ClearParentalControls(Kernel::HLERequestContext& ctx);
 
         /**
          * CFG::GetLocalFriendCodeSeedData service function

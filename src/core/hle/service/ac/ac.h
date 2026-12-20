@@ -103,6 +103,14 @@ public:
          */
         void GetWifiStatus(Kernel::HLERequestContext& ctx);
 
+        void LoadNetworkSetting(Kernel::HLERequestContext& ctx);
+
+        void GetNetworkWirelessEssidSecuritySsid(Kernel::HLERequestContext& ctx);
+
+        void GetNetworkWirelessEssidSecurityMode(Kernel::HLERequestContext& ctx);
+
+        void GetNetworkWirelessEssidPassphrase(Kernel::HLERequestContext& ctx);
+
         /**
          * AC::GetInfraPriority service function
          *  Inputs:
@@ -113,6 +121,16 @@ public:
          *      2 : Infra Priority
          */
         void GetInfraPriority(Kernel::HLERequestContext& ctx);
+
+        /**
+         * AC::GetConnectingLocation service function
+         *  Inputs:
+         *      1 : ProcessId Header
+         *  Outputs:
+         *      1 : Result of function, 0 on success, otherwise error code
+         *      2 : Connecting location
+         */
+        void GetConnectingLocation(Kernel::HLERequestContext& ctx);
 
         /**
          * AC::SetRequestEulaVersion service function
@@ -200,6 +218,7 @@ protected:
     };
 
     ACConfig default_config{};
+    u32 selected_network_slot = 0;
 
     bool ac_connected = false;
 

@@ -361,9 +361,9 @@ void Module::APTInterface::NotifyToWait(Kernel::HLERequestContext& ctx) {
     const auto app_id = rp.Pop<u32>();
 
     IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
-    rb.Push(ResultSuccess); // No error
+    rb.Push(ResultSuccess);
 
-    LOG_WARNING(Service_APT, "(STUBBED) app_id={}", app_id);
+    LOG_DEBUG(Service_APT, "(STUBBED) app_id={}", app_id);
 }
 
 void Module::APTInterface::GetLockHandle(Kernel::HLERequestContext& ctx) {
@@ -493,10 +493,11 @@ void Module::APTInterface::SendParameter(Kernel::HLERequestContext& ctx) {
     const auto object = rp.PopGenericObject();
     const auto buffer = rp.PopStaticBuffer();
 
-    LOG_DEBUG(Service_APT,
-              "called src_app_id={:#010X}, dst_app_id={:#010X}, signal_type={:#010X},"
-              "buffer_size={:#010X}",
-              src_app_id, dst_app_id, signal_type, buffer_size);
+    LOG_WARNING(Service_APT,
+                "called src_app_id={:#010X}, dst_app_id={:#010X}, signal_type={:#010X},"
+                "buffer_size={:#010X}, object={}",
+                src_app_id, dst_app_id, signal_type, buffer_size,
+                object ? object->GetName() : "(null)");
 
     IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
     rb.Push(apt->applet_manager->SendParameter({
@@ -513,25 +514,25 @@ void Module::APTInterface::ReceiveParameter(Kernel::HLERequestContext& ctx) {
     const auto app_id = rp.PopEnum<AppletId>();
     const auto buffer_size = rp.Pop<u32>();
 
-    LOG_DEBUG(Service_APT, "called app_id={:#010X}, buffer_size={:#010X}", app_id, buffer_size);
+    LOG_DEBUG(Service_APT, "called app_id={:#06X}, buffer_size={:#010X}", app_id, buffer_size);
 
     auto next_parameter = apt->applet_manager->ReceiveParameter(app_id);
     if (next_parameter.Failed()) {
         IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
         rb.Push(next_parameter.Code());
-    } else {
-        const auto size = std::min(static_cast<u32>(next_parameter->buffer.size()), buffer_size);
-        next_parameter->buffer.resize(
-            buffer_size); // APT always push a buffer with the maximum size
-
-        IPC::RequestBuilder rb = rp.MakeBuilder(4, 4);
-        rb.Push(ResultSuccess); // No error
-        rb.PushEnum(next_parameter->sender_id);
-        rb.PushEnum(next_parameter->signal); // Signal type
-        rb.Push(size);                       // Parameter buffer size
-        rb.PushMoveObjects(next_parameter->object);
-        rb.PushStaticBuffer(std::move(next_parameter->buffer), 0);
+        return;
     }
+
+    const auto size = std::min(static_cast<u32>(next_parameter->buffer.size()), buffer_size);
+    next_parameter->buffer.resize(buffer_size); // APT always push a buffer with the maximum size
+
+    IPC::RequestBuilder rb = rp.MakeBuilder(4, 4);
+    rb.Push(ResultSuccess); // No error
+    rb.PushEnum(next_parameter->sender_id);
+    rb.PushEnum(next_parameter->signal); // Signal type
+    rb.Push(size);                       // Parameter buffer size
+    rb.PushMoveObjects(next_parameter->object);
+    rb.PushStaticBuffer(std::move(next_parameter->buffer), 0);
 }
 
 void Module::APTInterface::GlanceParameter(Kernel::HLERequestContext& ctx) {
@@ -539,25 +540,25 @@ void Module::APTInterface::GlanceParameter(Kernel::HLERequestContext& ctx) {
     const auto app_id = rp.PopEnum<AppletId>();
     const u32 buffer_size = rp.Pop<u32>();
 
-    LOG_DEBUG(Service_APT, "called app_id={:#010X}, buffer_size={:#010X}", app_id, buffer_size);
+    LOG_DEBUG(Service_APT, "called app_id={:#06X}, buffer_size={:#010X}", app_id, buffer_size);
 
     auto next_parameter = apt->applet_manager->GlanceParameter(app_id);
     if (next_parameter.Failed()) {
         IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
         rb.Push(next_parameter.Code());
-    } else {
-        const auto size = std::min(static_cast<u32>(next_parameter->buffer.size()), buffer_size);
-        next_parameter->buffer.resize(
-            buffer_size); // APT always push a buffer with the maximum size
-
-        IPC::RequestBuilder rb = rp.MakeBuilder(4, 4);
-        rb.Push(ResultSuccess); // No error
-        rb.PushEnum(next_parameter->sender_id);
-        rb.PushEnum(next_parameter->signal); // Signal type
-        rb.Push(size);                       // Parameter buffer size
-        rb.PushMoveObjects(next_parameter->object);
-        rb.PushStaticBuffer(std::move(next_parameter->buffer), 0);
+        return;
     }
+
+    const auto size = std::min(static_cast<u32>(next_parameter->buffer.size()), buffer_size);
+    next_parameter->buffer.resize(buffer_size); // APT always push a buffer with the maximum size
+
+    IPC::RequestBuilder rb = rp.MakeBuilder(4, 4);
+    rb.Push(ResultSuccess); // No error
+    rb.PushEnum(next_parameter->sender_id);
+    rb.PushEnum(next_parameter->signal); // Signal type
+    rb.Push(size);                       // Parameter buffer size
+    rb.PushCopyObjects(next_parameter->object);
+    rb.PushStaticBuffer(std::move(next_parameter->buffer), 0);
 }
 
 void Module::APTInterface::CancelParameter(Kernel::HLERequestContext& ctx) {
@@ -579,25 +580,21 @@ void Module::APTInterface::CancelParameter(Kernel::HLERequestContext& ctx) {
 }
 
 void Module::APTInterface::MapProgramIdForDebug(Kernel::HLERequestContext& ctx) {
-    // This function got stubbed at some point and no longer
-    // does anything on real hardware. It is implemented here
-    // so that emulated applications can take advantage of it.
-
+    // This function got stubbed at some point and no longer does anything on real hardware. It is
+    // implemented here so that emulated applications can take advantage of it.
     IPC::RequestParser rp(ctx);
     const auto app_id = rp.PopEnum<AppletId>();
     u64 title_id = rp.Pop<u64>();
 
-    // NOTE: Real hardware forces the media type to nand.
-    // To allow better control of this service call,
-    // treat the highest byte of the title ID as the
-    // media type instead.
+    // Real hardware forces the media type to NAND. To allow better control of this service call,
+    // treat the highest byte of the title ID as the media type instead.
     FS::MediaType media_type = static_cast<FS::MediaType>(title_id >> 56);
     title_id &= ~0xFF00000000000000ULL;
 
     apt->applet_manager->MapProgramIdForDebug(app_id, title_id, media_type);
 
     IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
-    rb.Push(ResultSuccess); // No error
+    rb.Push(ResultSuccess);
 }
 
 void Module::APTInterface::PrepareToDoApplicationJump(Kernel::HLERequestContext& ctx) {
@@ -1036,7 +1033,8 @@ void Module::APTInterface::JumpToHomeMenu(Kernel::HLERequestContext& ctx) {
     const auto object = rp.PopGenericObject();
     const auto buffer = rp.PopStaticBuffer();
 
-    LOG_DEBUG(Service_APT, "called size={}", parameter_size);
+    LOG_WARNING(Service_APT, "called size={}, object={}", parameter_size,
+                object ? object->GetName() : "(null)");
 
     IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
     rb.Push(apt->applet_manager->JumpToHomeMenu(object, buffer));
@@ -1057,7 +1055,8 @@ void Module::APTInterface::LeaveHomeMenu(Kernel::HLERequestContext& ctx) {
     const auto object = rp.PopGenericObject();
     const auto buffer = rp.PopStaticBuffer();
 
-    LOG_DEBUG(Service_APT, "called size={}", parameter_size);
+    LOG_WARNING(Service_APT, "called size={}, object={}", parameter_size,
+                object ? object->GetName() : "(null)");
 
     IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
     rb.Push(apt->applet_manager->LeaveHomeMenu(object, buffer));

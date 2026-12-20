@@ -21,6 +21,7 @@
 #include <QString>
 #include <QVector>
 #include "citra_qt/compatibility_list.h"
+#include "citra_qt/game_list_cache.h"
 #include "common/common_types.h"
 #include "common/play_time_manager.h"
 
@@ -58,6 +59,10 @@ signals:
     void DirEntryReady(GameListDir* entry_items);
     void EntryReady(QList<QStandardItem*> entry_items, GameListDir* parent_dir);
 
+    /// Emitted in parallel with EntryReady, carrying the raw data needed to rebuild this entry
+    /// from the cache without touching the ROM file again.
+    void CacheEntryReady(GameListCacheEntry cache_entry);
+
     /**
      * After the worker has traversed the game directory looking for entries, this signal is emitted
      * with a list of folders that should be watched for changes as well.
@@ -65,6 +70,8 @@ signals:
     void Finished(QStringList watch_list);
 
 private:
+    bool AddFileEntryToGameList(const std::string& physical_name, GameListDir* parent_dir,
+                                Service::FS::MediaType media_type);
     void AddFstEntriesToGameList(const std::string& dir_path, unsigned int recursion,
                                  GameListDir* parent_dir, Service::FS::MediaType media_type);
 
