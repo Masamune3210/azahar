@@ -61,6 +61,8 @@ public:
          * Outputs:
          *     1 : Result of function, 0 on success, otherwise error code
          */
+        void GetCommonInfo(Kernel::HLERequestContext& ctx);
+
         void GetAccountInfo(Kernel::HLERequestContext& ctx);
     };
 
