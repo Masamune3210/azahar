@@ -12,6 +12,7 @@
 #include "citra_qt/setting_qkeys.h"
 #include "common/file_util.h"
 #include "common/logging/log.h"
+#include "common/proxy_config.h"
 #include "common/settings.h"
 #include "core/hle/service/service.h"
 #include "input_common/main.h"
@@ -944,6 +945,22 @@ void QtConfig::ReadWebServiceValues() {
     ReadBasicSetting(Settings::values.web_api_url);
     ReadBasicSetting(Settings::values.network_token);
 
+    qt_config->beginGroup(QStringLiteral("HttpProxy"));
+    Common::StoredProxySettings proxy;
+    proxy.enabled = qt_config->value(QStringLiteral("enabled"), false).toBool();
+    proxy.config.host = qt_config->value(QStringLiteral("host")).toString().toStdString();
+    bool valid_port = false;
+    const auto port = qt_config->value(QStringLiteral("port"), 8080).toUInt(&valid_port);
+    proxy.config.port = valid_port && port > 0 && port <= 65535 ? static_cast<u16>(port) : 0;
+    proxy.config.username = qt_config->value(QStringLiteral("username")).toString().toStdString();
+    proxy.config.password = qt_config->value(QStringLiteral("password")).toString().toStdString();
+    if (!Common::SetStoredProxySettings(proxy)) {
+        LOG_ERROR(Frontend, "Invalid saved HTTP proxy settings; proxy disabled");
+        proxy.enabled = false;
+        Common::SetStoredProxySettings(std::move(proxy));
+    }
+    qt_config->endGroup();
+
     qt_config->endGroup();
 }
 
@@ -1535,6 +1552,15 @@ void QtConfig::SaveWebServiceValues() {
 
     WriteBasicSetting(Settings::values.web_api_url);
     WriteBasicSetting(Settings::values.network_token);
+
+    qt_config->beginGroup(QStringLiteral("HttpProxy"));
+    const auto proxy = Common::GetStoredProxySettings();
+    qt_config->setValue(QStringLiteral("enabled"), proxy.enabled);
+    qt_config->setValue(QStringLiteral("host"), QString::fromStdString(proxy.config.host));
+    qt_config->setValue(QStringLiteral("port"), static_cast<unsigned int>(proxy.config.port));
+    qt_config->setValue(QStringLiteral("username"), QString::fromStdString(proxy.config.username));
+    qt_config->setValue(QStringLiteral("password"), QString::fromStdString(proxy.config.password));
+    qt_config->endGroup();
 
     qt_config->endGroup();
 }

@@ -7,6 +7,10 @@
 #include <memory>
 #include <QWidget>
 
+namespace Common {
+struct StoredProxySettings;
+}
+
 namespace Ui {
 class ConfigureWeb;
 }
@@ -19,9 +23,11 @@ public:
     ~ConfigureWeb() override;
 
     void ApplyConfiguration();
+    bool ValidateProxyConfiguration();
     void RetranslateUI();
     void SetConfiguration();
 
 private:
+    Common::StoredProxySettings GetProxySettings() const;
     std::unique_ptr<Ui::ConfigureWeb> ui;
 };

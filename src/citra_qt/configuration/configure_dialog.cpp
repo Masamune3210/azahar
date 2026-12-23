@@ -104,6 +104,12 @@ void ConfigureDialog::SetConfiguration() {
     storage_tab->SetConfiguration();
 }
 
+void ConfigureDialog::accept() {
+    if (web_tab->ValidateProxyConfiguration()) {
+        QDialog::accept();
+    }
+}
+
 void ConfigureDialog::ApplyConfiguration() {
     general_tab->ApplyConfiguration();
     system_tab->ApplyConfiguration();

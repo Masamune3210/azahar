@@ -44,6 +44,7 @@ public:
     ~ConfigureDialog() override;
 
     void ApplyConfiguration();
+    void accept() override;
 
 private slots:
     void OnLanguageChanged(const QString& locale);
