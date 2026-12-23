@@ -141,6 +141,8 @@ public:
          */
         void GetMyFriendKey(Kernel::HLERequestContext& ctx);
 
+        void GetMyLocalAccountId(Kernel::HLERequestContext& ctx);
+
         /**
          * FRD::GetMyScreenName service function
          *  Outputs:
