@@ -219,7 +219,7 @@ std::size_t Context::HandleHeaderWrite(std::vector<Context::RequestHeader>& pend
 
     auto find_pending_header = [&pending_headers](const std::string& str) {
         return std::find_if(pending_headers.begin(), pending_headers.end(),
-                            [&str](Context::RequestHeader& rh) { return rh.name == str; });
+                            [&str](Context::RequestHeader& rh) { return httplib::detail::compare_case_ignore(rh.name, str); });
     };
 
     // Watch out for header ordering!!
@@ -228,7 +228,6 @@ std::size_t Context::HandleHeaderWrite(std::vector<Context::RequestHeader>& pend
     if (it_pending_headers != pending_headers.end()) {
         final_headers.push_back(
             Context::RequestHeader(it_pending_headers->name, it_pending_headers->value));
-        pending_headers.erase(it_pending_headers);
     } else {
         it_httplib_headers = httplib_headers.find("Host");
         if (it_httplib_headers != httplib_headers.end()) {
@@ -240,7 +239,9 @@ std::size_t Context::HandleHeaderWrite(std::vector<Context::RequestHeader>& pend
     // Second, user defined headers
     // Third, Content-Type (optional, appended by MakeRequest)
     for (const auto& header : pending_headers) {
-        final_headers.push_back(header);
+        if (!httplib::detail::compare_case_ignore(header.name, "Host")) {
+            final_headers.push_back(header);
+        }
     }
 
     // Fourth: Content-Length
@@ -256,7 +257,7 @@ std::size_t Context::HandleHeaderWrite(std::vector<Context::RequestHeader>& pend
     }
 
     // Fifth: Transfer-Encoding
-    if (chunked_request) {
+    if (chunked_request && find_pending_header("Transfer-Encoding") == pending_headers.end()) {
         final_headers.push_back(Context::RequestHeader("Transfer-Encoding", "chunked"));
     }
 
@@ -673,7 +674,25 @@ void Context::MakeRequestSSL(httplib::Request& request, const URLInfo& url_info,
                 LOG_INFO(Service_HTTP, "HTTPS proxy CONNECT header write: result={}", written);
                 return written;
             }
-            const auto written = HandleHeaderWrite(pending_headers, strm, httplib_headers);
+            // Preserve guest header order, but retain the transport's connection framing.
+            auto origin_headers = pending_headers;
+            if (proxy) {
+                const auto has_header = [&origin_headers](const std::string& name) {
+                    return std::any_of(origin_headers.begin(), origin_headers.end(),
+                                       [&name](const RequestHeader& header) {
+                                           return httplib::detail::compare_case_ignore(header.name, name);
+                                       });
+                };
+                for (const auto* name : {"Connection", "Content-Length", "Transfer-Encoding"}) {
+                    if (!has_header(name)) {
+                        const auto it = httplib_headers.find(name);
+                        if (it != httplib_headers.end()) {
+                            origin_headers.emplace_back(it->first, it->second);
+                        }
+                    }
+                }
+            }
+            const auto written = HandleHeaderWrite(origin_headers, strm, httplib_headers);
             origin_headers_written = true;
             LOG_INFO(Service_HTTP, "HTTPS origin header write: result={}", written);
             return static_cast<ssize_t>(written);
