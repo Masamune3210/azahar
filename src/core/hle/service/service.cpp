@@ -10,6 +10,7 @@
 #include "common/logging/log.h"
 #include "core/core.h"
 #include "core/hle/ipc.h"
+#include "core/hle/ipc_helpers.h"
 #include "core/hle/kernel/client_port.h"
 #include "core/hle/kernel/handle_table.h"
 #include "core/hle/kernel/process.h"
@@ -59,6 +60,24 @@
 #include "core/loader/loader.h"
 
 namespace Service {
+
+// Homebrew clients probe this named port to detect a Luma-compatible environment.
+// Only port presence is emulated; no homebrew loading or IPC commands are implemented.
+class HB_LDR final : public ServiceFramework<HB_LDR> {
+public:
+    HB_LDR() : ServiceFramework("hb:ldr", 2) {}
+
+    void HandleSyncRequest(Kernel::HLERequestContext& context) override {
+        context.ReportUnimplemented();
+        LOG_WARNING(Service, "Unsupported hb:ldr command {:#06x}",
+                    context.CommandHeader().command_id.Value());
+        IPC::RequestBuilder rb(context, 0, 1, 0);
+        rb.Push(Result{0xD900182F});
+    }
+
+private:
+    SERVICE_SERIALIZATION_SIMPLE
+};
 
 const std::array<ServiceModuleInfo, 41> service_module_map{
     {{"FS", 0x00040130'00001102, FS::InstallInterfaces, false},
@@ -253,6 +272,7 @@ static bool AttemptLLE(const ServiceModuleInfo& service_module, u64 loading_titl
 /// Initialize ServiceManager
 void Init(Core::System& core, u64 loading_titleid, std::vector<u64>& lle_modules, bool allow_lle) {
     SM::ServiceManager::InstallInterfaces(core);
+    std::make_shared<HB_LDR>()->InstallAsNamedPort(core.Kernel());
     core.Kernel().SetAppMainThreadExtendedSleep(false);
     bool lle_module_present = false;
 
@@ -286,3 +306,6 @@ void Init(Core::System& core, u64 loading_titleid, std::vector<u64>& lle_modules
 }
 
 } // namespace Service
+
+BOOST_CLASS_EXPORT_KEY(Service::HB_LDR)
+SERIALIZE_EXPORT_IMPL(Service::HB_LDR)
