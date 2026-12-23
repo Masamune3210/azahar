@@ -309,6 +309,11 @@ enum class SystemInfoMemUsageRegion {
 };
 
 enum class SystemInfoLumaCFWInformation {
+    VERSION = 0,
+    COMMIT_HASH = 1,
+    IS_RELEASE = 0x200,
+    NEED_TO_INIT_SD = 0x202,
+    IS_SD_MODE = 0x203,
     REAL_APP_REGION_SIZE = 0x80, // Gets the real APPLICATION region size,
                                  // instead of the one reported by the kernel shared page
                                  // which depends on the memory mode.
@@ -1896,6 +1901,23 @@ Result SVC::GetSystemInfo(s64* out, u32 type, s32 param) {
         break;
     case SystemInfoType::LUMA_CFW_INFO:
         switch ((SystemInfoLumaCFWInformation)param) {
+        case SystemInfoLumaCFWInformation::VERSION:
+            // Advertise a compatibility baseline, not an actual installed Luma build.
+            // Luma SYSTEM_VERSION packs major, minor and build into successive bytes.
+            *out = (13 << 24) | (0 << 16) | (0 << 8);
+            break;
+        case SystemInfoLumaCFWInformation::COMMIT_HASH:
+            *out = 0; // No native Luma commit is installed.
+            break;
+        case SystemInfoLumaCFWInformation::IS_RELEASE:
+            *out = 1;
+            break;
+        case SystemInfoLumaCFWInformation::NEED_TO_INIT_SD:
+            *out = 0;
+            break;
+        case SystemInfoLumaCFWInformation::IS_SD_MODE:
+            *out = 1;
+            break;
         case SystemInfoLumaCFWInformation::REAL_APP_REGION_SIZE:
             *out = kernel.GetMemoryRegion(MemoryRegion::APPLICATION)->size;
             break;
@@ -1903,9 +1925,9 @@ Result SVC::GetSystemInfo(s64* out, u32 type, s32 param) {
             *out = Settings::values.is_new_3ds ? 1 : 0;
             break;
         default:
-            LOG_ERROR(Kernel_SVC, "unknown GetSystemInfo type=0x10000 region: param={}", param);
+            LOG_DEBUG(Kernel_SVC, "unsupported Luma GetSystemInfo parameter={}", param);
             *out = 0;
-            break;
+            return Result(0xF8C007F4);
         }
         break;
     case SystemInfoType::NEW_3DS_INFO:
