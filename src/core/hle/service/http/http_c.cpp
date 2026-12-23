@@ -644,6 +644,11 @@ void Context::MakeRequestSSL(httplib::Request& request, const URLInfo& url_info,
 
     const auto& proxy = Common::GetHttpProxy();
     bool connecting_proxy = proxy.has_value();
+    bool origin_headers_written = false;
+    LOG_INFO(Service_HTTP, "HTTPS route: destination={}:{}, proxy={}, authentication={}",
+             url_info.host, url_info.port,
+             proxy ? fmt::format("{}:{}", proxy->host, proxy->port) : "direct",
+             proxy && proxy->HasAuthentication());
     if (proxy) {
         client->set_proxy(proxy->host, proxy->port);
         // A guest-provided proxy credential must never be forwarded through the tunnel.
@@ -653,7 +658,7 @@ void Context::MakeRequestSSL(httplib::Request& request, const URLInfo& url_info,
     }
 
     client->set_header_writer(
-        [this, &pending_headers, &proxy, &connecting_proxy](httplib::Stream& strm,
+        [this, &pending_headers, &proxy, &connecting_proxy, &origin_headers_written](httplib::Stream& strm,
                                                            httplib::Headers& httplib_headers) {
             // cpp-httplib uses this same callback for its initial CONNECT and for the
             // subsequent HTTPS request. Keep guest headers out of the plain-text tunnel
@@ -664,9 +669,14 @@ void Context::MakeRequestSSL(httplib::Request& request, const URLInfo& url_info,
                     httplib_headers.insert(httplib::make_basic_authentication_header(
                         proxy->username, proxy->password, true));
                 }
-                return httplib::detail::write_headers(strm, httplib_headers);
+                const auto written = httplib::detail::write_headers(strm, httplib_headers);
+                LOG_INFO(Service_HTTP, "HTTPS proxy CONNECT header write: result={}", written);
+                return written;
             }
-            return static_cast<ssize_t>(HandleHeaderWrite(pending_headers, strm, httplib_headers));
+            const auto written = HandleHeaderWrite(pending_headers, strm, httplib_headers);
+            origin_headers_written = true;
+            LOG_INFO(Service_HTTP, "HTTPS origin header write: result={}", written);
+            return static_cast<ssize_t>(written);
         });
 
     {
@@ -674,8 +684,10 @@ void Context::MakeRequestSSL(httplib::Request& request, const URLInfo& url_info,
         cancel_stop_fn = [ptr = client.get()]() { ptr->stop(); };
     }
     if (!client->send(request, response, error)) {
-        LOG_ERROR(Service_HTTP, "MakeRequestSSL failed: error={} ({})", error,
-                  httplib::to_string(error));
+        LOG_ERROR(Service_HTTP,
+                  "MakeRequestSSL failed: error={} ({}), CONNECT callback pending={}, origin headers attempted={}, response status={}",
+                  error, httplib::to_string(error), connecting_proxy, origin_headers_written,
+                  response.status);
         try {
             response_headers_promise.set_value();
         } catch (const std::future_error&) {
