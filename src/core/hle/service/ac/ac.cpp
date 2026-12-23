@@ -9,6 +9,7 @@
 #include "common/archives.h"
 #include "common/common_types.h"
 #include "common/logging/log.h"
+#include "common/proxy_config.h"
 #include "common/settings.h"
 #include "core/core.h"
 #include "core/hle/ipc.h"
@@ -252,13 +253,53 @@ void Module::Interface::RegisterDisconnectEvent(Kernel::HLERequestContext& ctx) 
 
 void Module::Interface::GetConnectingProxyEnable(Kernel::HLERequestContext& ctx) {
     IPC::RequestParser rp(ctx);
-    constexpr bool proxy_enabled = false;
-
     IPC::RequestBuilder rb = rp.MakeBuilder(2, 0);
     rb.Push(ResultSuccess);
-    rb.Push(proxy_enabled);
+    rb.Push(Common::GetHttpProxy().has_value());
+}
 
-    LOG_WARNING(Service_AC, "(STUBBED) called");
+void Module::Interface::GetConnectingProxyAuthType(Kernel::HLERequestContext& ctx) {
+    IPC::RequestParser rp(ctx);
+    const auto& proxy = Common::GetHttpProxy();
+    IPC::RequestBuilder rb = rp.MakeBuilder(2, 0);
+    rb.Push(ResultSuccess);
+    // 0: no authentication; 1: Basic authentication.
+    rb.Push<u32>(proxy && proxy->HasAuthentication() ? 1 : 0);
+}
+
+void Module::Interface::GetConnectingProxyPort(Kernel::HLERequestContext& ctx) {
+    IPC::RequestParser rp(ctx);
+    const auto& proxy = Common::GetHttpProxy();
+    IPC::RequestBuilder rb = rp.MakeBuilder(2, 0);
+    rb.Push(ResultSuccess);
+    rb.Push<u32>(proxy ? proxy->port : 0);
+}
+
+void Module::Interface::GetConnectingProxyHost(Kernel::HLERequestContext& ctx) {
+    IPC::RequestParser rp(ctx);
+    const auto& proxy = Common::GetHttpProxy();
+    IPC::RequestBuilder rb = rp.MakeBuilder(1, 2);
+    rb.Push(ResultSuccess);
+    rb.PushStaticBuffer(
+        MakeFixedStringBuffer(proxy ? std::string_view(proxy->host) : "", 0x100), 0);
+}
+
+void Module::Interface::GetConnectingProxyUserName(Kernel::HLERequestContext& ctx) {
+    IPC::RequestParser rp(ctx);
+    const auto& proxy = Common::GetHttpProxy();
+    IPC::RequestBuilder rb = rp.MakeBuilder(1, 2);
+    rb.Push(ResultSuccess);
+    rb.PushStaticBuffer(
+        MakeFixedStringBuffer(proxy ? std::string_view(proxy->username) : "", 0x20), 0);
+}
+
+void Module::Interface::GetConnectingProxyPassword(Kernel::HLERequestContext& ctx) {
+    IPC::RequestParser rp(ctx);
+    const auto& proxy = Common::GetHttpProxy();
+    IPC::RequestBuilder rb = rp.MakeBuilder(1, 2);
+    rb.Push(ResultSuccess);
+    rb.PushStaticBuffer(
+        MakeFixedStringBuffer(proxy ? std::string_view(proxy->password) : "", 0x20), 0);
 }
 
 void Module::Interface::IsConnected(Kernel::HLERequestContext& ctx) {

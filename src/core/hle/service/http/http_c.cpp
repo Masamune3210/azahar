@@ -17,6 +17,7 @@
 #include "common/archives.h"
 #include "common/assert.h"
 #include "common/file_util.h"
+#include "common/proxy_config.h"
 #include "common/scope_exit.h"
 #include "common/string_util.h"
 #include "core/core.h"
@@ -551,6 +552,18 @@ void Context::MakeRequestNonSSL(httplib::Request& request, const URLInfo& url_in
     std::unique_ptr<httplib::Client> client =
         std::make_unique<httplib::Client>(url_info.host, url_info.port);
 
+    if (const auto& proxy = Common::GetHttpProxy()) {
+        client->set_proxy(proxy->host, proxy->port);
+        if (proxy->HasAuthentication()) {
+            std::erase_if(pending_headers, [](const RequestHeader& header) {
+                return httplib::detail::compare_case_ignore(header.name, "Proxy-Authorization");
+            });
+            auto [name, value] = httplib::make_basic_authentication_header(
+                proxy->username, proxy->password, true);
+            pending_headers.emplace_back(std::move(name), std::move(value));
+        }
+    }
+
     client->set_header_writer(
         [this, &pending_headers](httplib::Stream& strm, httplib::Headers& httplib_headers) {
             return HandleHeaderWrite(pending_headers, strm, httplib_headers);
@@ -629,9 +642,31 @@ void Context::MakeRequestSSL(httplib::Request& request, const URLInfo& url_info,
     // Hack: Since for now RootCerts are not implemented we set the VerifyMode to None.
     client->enable_server_certificate_verification(false);
 
+    const auto& proxy = Common::GetHttpProxy();
+    bool connecting_proxy = proxy.has_value();
+    if (proxy) {
+        client->set_proxy(proxy->host, proxy->port);
+        // A guest-provided proxy credential must never be forwarded through the tunnel.
+        std::erase_if(pending_headers, [](const RequestHeader& header) {
+            return httplib::detail::compare_case_ignore(header.name, "Proxy-Authorization");
+        });
+    }
+
     client->set_header_writer(
-        [this, &pending_headers](httplib::Stream& strm, httplib::Headers& httplib_headers) {
-            return HandleHeaderWrite(pending_headers, strm, httplib_headers);
+        [this, &pending_headers, &proxy, &connecting_proxy](httplib::Stream& strm,
+                                                           httplib::Headers& httplib_headers) {
+            // cpp-httplib uses this same callback for its initial CONNECT and for the
+            // subsequent HTTPS request. Keep guest headers out of the plain-text tunnel
+            // handshake, and proxy credentials out of the encrypted origin request.
+            if (connecting_proxy) {
+                connecting_proxy = false;
+                if (proxy->HasAuthentication()) {
+                    httplib_headers.insert(httplib::make_basic_authentication_header(
+                        proxy->username, proxy->password, true));
+                }
+                return httplib::detail::write_headers(strm, httplib_headers);
+            }
+            return static_cast<ssize_t>(HandleHeaderWrite(pending_headers, strm, httplib_headers));
         });
 
     {
