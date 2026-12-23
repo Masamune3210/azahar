@@ -21,7 +21,7 @@ FRD_U::FRD_U(std::shared_ptr<Module> frd) : Module::Interface(std::move(frd), "f
         {0x0008, &FRD_U::GetMyPresence, "GetMyPresence"},
         {0x0009, &FRD_U::GetMyScreenName, "GetMyScreenName"},
         {0x000A, &FRD_U::GetMyMii, "GetMyMii"},
-        {0x000B, nullptr, "GetMyLocalAccountId"},
+        {0x000B, &FRD_U::GetMyLocalAccountId, "GetMyLocalAccountId"},
         {0x000C, &FRD_U::GetMyPlayingGame, "GetMyPlayingGame"},
         {0x000D, &FRD_U::GetMyFavoriteGame, "GetMyFavoriteGame"},
         {0x000E, nullptr, "GetMyNcPrincipalId"},
