@@ -239,9 +239,17 @@ std::size_t Context::HandleHeaderWrite(std::vector<Context::RequestHeader>& pend
     // Second, user defined headers
     // Third, Content-Type (optional, appended by MakeRequest)
     for (const auto& header : pending_headers) {
-        if (!httplib::detail::compare_case_ignore(header.name, "Host")) {
-            final_headers.push_back(header);
+        if (httplib::detail::compare_case_ignore(header.name, "Host")) {
+            continue;
         }
+        // The content provider emits chunk framing, so a Content-Length header
+        // would conflict with the actual wire representation (RFC 9112).
+        if (chunked_request &&
+            (httplib::detail::compare_case_ignore(header.name, "Content-Length") ||
+             httplib::detail::compare_case_ignore(header.name, "Transfer-Encoding"))) {
+            continue;
+        }
+        final_headers.push_back(header);
     }
 
     // Fourth: Content-Length
@@ -257,7 +265,7 @@ std::size_t Context::HandleHeaderWrite(std::vector<Context::RequestHeader>& pend
     }
 
     // Fifth: Transfer-Encoding
-    if (chunked_request && find_pending_header("Transfer-Encoding") == pending_headers.end()) {
+    if (chunked_request) {
         final_headers.push_back(Context::RequestHeader("Transfer-Encoding", "chunked"));
     }
 
@@ -684,6 +692,9 @@ void Context::MakeRequestSSL(httplib::Request& request, const URLInfo& url_info,
                                        });
                 };
                 for (const auto* name : {"Connection", "Content-Length", "Transfer-Encoding"}) {
+                    if (chunked_request && !httplib::detail::compare_case_ignore(name, "Connection")) {
+                        continue;
+                    }
                     if (!has_header(name)) {
                         const auto it = httplib_headers.find(name);
                         if (it != httplib_headers.end()) {
@@ -691,6 +702,12 @@ void Context::MakeRequestSSL(httplib::Request& request, const URLInfo& url_info,
                         }
                     }
                 }
+            }
+            if (chunked_request) {
+                std::erase_if(origin_headers, [](const RequestHeader& header) {
+                    return httplib::detail::compare_case_ignore(header.name, "Content-Length") ||
+                           httplib::detail::compare_case_ignore(header.name, "Transfer-Encoding");
+                });
             }
             const auto host = std::find_if(origin_headers.begin(), origin_headers.end(),
                                            [](const RequestHeader& header) {
