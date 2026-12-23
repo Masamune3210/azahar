@@ -4,11 +4,14 @@
 
 #include <array>
 #include <cstring>
+#include <string>
 #include <vector>
 #include "common/archives.h"
 #include "common/assert.h"
+#include "common/file_util.h"
 #include "common/logging/log.h"
 #include "core/core.h"
+#include "core/file_sys/archive_systemsavedata.h"
 #include "core/hle/applets/mii_selector.h"
 #include "core/hle/ipc_helpers.h"
 #include "core/hle/kernel/event.h"
@@ -97,11 +100,48 @@ void Module::Interface::GetMyFriendKey(Kernel::HLERequestContext& ctx) {
 
 void Module::Interface::GetMyLocalAccountId(Kernel::HLERequestContext& ctx) {
     IPC::RequestParser rp(ctx);
+    const auto root = FileSys::GetSystemSaveDataPath(
+        FileSys::GetSystemSaveDataContainerPath(FileUtil::GetUserPath(FileUtil::UserPath::NANDDir)),
+        FileSys::ConstructSystemSaveDataBinaryPath(0, 0x00010032));
+
+    // Hardware saves store the active account ID at offset 0x10. Read on each
+    // request so external account selection is reflected without a restart.
+    constexpr std::array<u8, 8> config_header{'F', 'P', 'C', 'F', 0x21, 0x10, 0x10, 0x20};
+    constexpr std::array<u8, 8> account_header{'F', 'P', 'A', 'C', 0x21, 0x10, 0x10, 0x20};
+    std::array<u8, 0x11> config{};
+    FileUtil::IOFile config_file(root + "config", "rb");
+    const auto fail = [&rp]() {
+        IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
+        rb.Push(Result(ErrorDescription::NotInitialized, ErrorModule::Friends,
+                       ErrorSummary::InvalidState, ErrorLevel::Permanent));
+    };
+    if (!config_file.IsOpen() ||
+        config_file.ReadBytes(config.data(), config.size()) != config.size() ||
+        std::memcmp(config.data(), config_header.data(), config_header.size()) != 0 ||
+        config[0x10] == 0) {
+        LOG_WARNING(Service_FRD, "Missing or invalid FRD account configuration");
+        fail();
+        return;
+    }
+
+    const u8 account_id = config[0x10];
+    // Only inspect the header and ID; authentication data is not needed.
+    std::array<u8, 0x14> account{};
+    FileUtil::IOFile account_file(root + std::to_string(account_id) + "/account", "rb");
+    if (!account_file.IsOpen() ||
+        account_file.ReadBytes(account.data(), account.size()) != account.size() ||
+        std::memcmp(account.data(), account_header.data(), account_header.size()) != 0 ||
+        account[0x10] != account_id || account[0x11] != 0 || account[0x12] != 0 ||
+        account[0x13] != 0) {
+        LOG_WARNING(Service_FRD, "Missing or invalid active FRD account {}", account_id);
+        fail();
+        return;
+    }
+
     IPC::RequestBuilder rb = rp.MakeBuilder(2, 0);
     rb.Push(ResultSuccess);
-    // HLE currently represents a single local friends account.
-    rb.Push<u8>(0);
-    LOG_DEBUG(Service_FRD, "called (single local account)");
+    rb.Push<u8>(account_id);
+    LOG_DEBUG(Service_FRD, "Active local account ID: {}", account_id);
 }
 
 void Module::Interface::GetMyScreenName(Kernel::HLERequestContext& ctx) {
