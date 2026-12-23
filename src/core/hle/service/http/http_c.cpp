@@ -659,7 +659,7 @@ void Context::MakeRequestSSL(httplib::Request& request, const URLInfo& url_info,
     }
 
     client->set_header_writer(
-        [this, &pending_headers, &proxy, &connecting_proxy, &origin_headers_written](httplib::Stream& strm,
+        [this, &pending_headers, &proxy, &connecting_proxy, &origin_headers_written, &request](httplib::Stream& strm,
                                                            httplib::Headers& httplib_headers) {
             // cpp-httplib uses this same callback for its initial CONNECT and for the
             // subsequent HTTPS request. Keep guest headers out of the plain-text tunnel
@@ -692,6 +692,25 @@ void Context::MakeRequestSSL(httplib::Request& request, const URLInfo& url_info,
                     }
                 }
             }
+            const auto host = std::find_if(origin_headers.begin(), origin_headers.end(),
+                                           [](const RequestHeader& header) {
+                                               return httplib::detail::compare_case_ignore(header.name, "Host");
+                                           });
+            const auto generated_host = httplib_headers.find("Host");
+            const std::string effective_host =
+                host != origin_headers.end() ? host->value :
+                generated_host != httplib_headers.end() ? generated_host->second : "(missing)";
+            std::string header_names;
+            for (const auto& header : origin_headers) {
+                if (!header_names.empty()) {
+                    header_names += ", ";
+                }
+                header_names += header.name;
+            }
+            LOG_INFO(Service_HTTP,
+                     "HTTPS origin request: method={}, Host={}, body length={}, chunked={}, headers=[{}]",
+                     request.method, effective_host, request.content_length_, chunked_request,
+                     header_names);
             const auto written = HandleHeaderWrite(origin_headers, strm, httplib_headers);
             origin_headers_written = true;
             LOG_INFO(Service_HTTP, "HTTPS origin header write: result={}", written);
