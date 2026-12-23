@@ -95,6 +95,15 @@ void Module::Interface::GetMyFriendKey(Kernel::HLERequestContext& ctx) {
     LOG_WARNING(Service_FRD, "(STUBBED) called");
 }
 
+void Module::Interface::GetMyLocalAccountId(Kernel::HLERequestContext& ctx) {
+    IPC::RequestParser rp(ctx);
+    IPC::RequestBuilder rb = rp.MakeBuilder(2, 0);
+    rb.Push(ResultSuccess);
+    // HLE currently represents a single local friends account.
+    rb.Push<u8>(0);
+    LOG_DEBUG(Service_FRD, "called (single local account)");
+}
+
 void Module::Interface::GetMyScreenName(Kernel::HLERequestContext& ctx) {
     IPC::RequestParser rp(ctx);
     IPC::RequestBuilder rb = rp.MakeBuilder(7, 0);
