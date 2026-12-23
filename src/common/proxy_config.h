@@ -14,7 +14,7 @@ namespace Common {
 // is intentionally not serialized into guest save states.
 struct ProxyConfig {
     std::string host;
-    u16 port;
+    u16 port = 8080;
     std::string username;
     std::string password;
 
@@ -23,7 +23,20 @@ struct ProxyConfig {
     }
 };
 
-// Read once, on first use, from the emulator's explicit environment settings.
-const std::optional<ProxyConfig>& GetHttpProxy();
+struct StoredProxySettings {
+    bool enabled = false;
+    ProxyConfig config;
+};
+
+bool IsValidProxyConfig(const ProxyConfig& config);
+
+// Persistent frontend settings, distinct from the process environment override.
+// Copies are returned to keep concurrent HTTP worker requests independent of UI edits.
+StoredProxySettings GetStoredProxySettings();
+bool SetStoredProxySettings(StoredProxySettings settings);
+
+// An explicitly configured environment proxy takes precedence over frontend settings.
+bool HasHttpProxyEnvironmentOverride();
+std::optional<ProxyConfig> GetHttpProxy();
 
 } // namespace Common

@@ -57,6 +57,81 @@
     </widget>
    </item>
    <item>
+    <widget class="QGroupBox" name="http_proxy_group">
+     <property name="title">
+      <string>HTTP / HTTPS Proxy (Emulated Applications)</string>
+     </property>
+     <property name="checkable">
+      <bool>true</bool>
+     </property>
+     <property name="checked">
+      <bool>false</bool>
+     </property>
+     <layout class="QFormLayout" name="proxy_form">
+      <item row="0" column="0">
+       <widget class="QLabel" name="proxy_host_label">
+        <property name="text"><string>Host:</string></property>
+        <property name="buddy"><cstring>proxy_host</cstring></property>
+       </widget>
+      </item>
+      <item row="0" column="1">
+       <widget class="QLineEdit" name="proxy_host">
+        <property name="maxLength"><number>255</number></property>
+        <property name="placeholderText"><string>proxy.example.com</string></property>
+       </widget>
+      </item>
+      <item row="1" column="0">
+       <widget class="QLabel" name="proxy_port_label">
+        <property name="text"><string>Port:</string></property>
+        <property name="buddy"><cstring>proxy_port</cstring></property>
+       </widget>
+      </item>
+      <item row="1" column="1">
+       <widget class="QSpinBox" name="proxy_port">
+        <property name="minimum"><number>1</number></property>
+        <property name="maximum"><number>65535</number></property>
+        <property name="value"><number>8080</number></property>
+       </widget>
+      </item>
+      <item row="2" column="0">
+       <widget class="QLabel" name="proxy_username_label">
+        <property name="text"><string>Username:</string></property>
+        <property name="buddy"><cstring>proxy_username</cstring></property>
+       </widget>
+      </item>
+      <item row="2" column="1">
+       <widget class="QLineEdit" name="proxy_username">
+        <property name="maxLength"><number>31</number></property>
+       </widget>
+      </item>
+      <item row="3" column="0">
+       <widget class="QLabel" name="proxy_password_label">
+        <property name="text"><string>Password:</string></property>
+        <property name="buddy"><cstring>proxy_password</cstring></property>
+       </widget>
+      </item>
+      <item row="3" column="1">
+       <widget class="QLineEdit" name="proxy_password">
+        <property name="maxLength"><number>31</number></property>
+        <property name="echoMode"><enum>QLineEdit::Password</enum></property>
+       </widget>
+      </item>
+      <item row="4" column="0" colspan="2">
+       <widget class="QLabel" name="proxy_storage_notice">
+        <property name="text"><string>Credentials are saved in the configuration file as plain text. Leave username and password empty for an unauthenticated proxy.</string></property>
+        <property name="wordWrap"><bool>true</bool></property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLabel" name="proxy_override_label">
+     <property name="text"><string>The AZAHAR_PROXY_HOST environment variable overrides these settings for this process.</string></property>
+     <property name="wordWrap"><bool>true</bool></property>
+    </widget>
+   </item>
+   <item>
     <spacer name="verticalSpacer">
      <property name="orientation">
       <enum>Qt::Vertical</enum>
@@ -73,6 +148,13 @@
  </widget>
  <tabstops>
   <tabstop>toggle_discordrpc</tabstop>
+  <tabstop>web_api_url_lineedit</tabstop>
+  <tabstop>token_lineedit</tabstop>
+  <tabstop>http_proxy_group</tabstop>
+  <tabstop>proxy_host</tabstop>
+  <tabstop>proxy_port</tabstop>
+  <tabstop>proxy_username</tabstop>
+  <tabstop>proxy_password</tabstop>
  </tabstops>
  <resources/>
  <connections/>

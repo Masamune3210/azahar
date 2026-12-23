@@ -5,12 +5,17 @@
 #include <algorithm>
 #include <charconv>
 #include <cstdlib>
+#include <mutex>
 #include <string_view>
+#include <utility>
 #include "common/logging/log.h"
 #include "common/proxy_config.h"
 
 namespace Common {
 namespace {
+
+std::mutex stored_proxy_mutex;
+StoredProxySettings stored_proxy;
 
 std::string GetEnvironment(const char* name) {
     const char* value = std::getenv(name);
@@ -42,25 +47,58 @@ std::optional<ProxyConfig> ReadProxyConfig() {
         }
     }
 
-    // Match the AC IPC buffer capacities, leaving one byte for the terminator.
-    // Accept a bare hostname or IPv4 address rather than a URL with embedded credentials.
-    if (host.size() >= 0x100 || host.find_first_of(" :/@?#") != std::string_view::npos ||
-        username.size() >= 0x20 || password.size() >= 0x20 ||
-        username.find(':') != std::string_view::npos ||
-        (username.empty() && !password.empty()) || HasControlCharacter(host) ||
-        HasControlCharacter(username) || HasControlCharacter(password)) {
+    ProxyConfig config{host, static_cast<u16>(port), username, password};
+    if (!IsValidProxyConfig(config)) {
         LOG_ERROR(Common, "Invalid AZAHAR proxy configuration; proxy disabled");
         return std::nullopt;
     }
-
-    return ProxyConfig{host, static_cast<u16>(port), username, password};
+    return config;
 }
 
 } // namespace
 
-const std::optional<ProxyConfig>& GetHttpProxy() {
-    static const auto proxy = ReadProxyConfig();
-    return proxy;
+bool IsValidProxyConfig(const ProxyConfig& config) {
+    const auto& [host, port, username, password] = config;
+    // Match the AC IPC buffer capacities, leaving one byte for the terminator.
+    // Accept a bare hostname or IPv4 address rather than a URL with embedded credentials.
+    return !host.empty() && host.size() < 0x100 && port != 0 &&
+           host.find_first_of(" :/@?#") == std::string::npos &&
+           username.size() < 0x20 && password.size() < 0x20 &&
+           username.find(':') == std::string::npos &&
+           (!username.empty() || password.empty()) && !HasControlCharacter(host) &&
+           !HasControlCharacter(username) && !HasControlCharacter(password);
+}
+
+StoredProxySettings GetStoredProxySettings() {
+    std::lock_guard lock(stored_proxy_mutex);
+    return stored_proxy;
+}
+
+bool SetStoredProxySettings(StoredProxySettings settings) {
+    if (settings.enabled && !IsValidProxyConfig(settings.config)) {
+        return false;
+    }
+    std::lock_guard lock(stored_proxy_mutex);
+    stored_proxy = std::move(settings);
+    return true;
+}
+
+bool HasHttpProxyEnvironmentOverride() {
+    static const bool active = !GetEnvironment("AZAHAR_PROXY_HOST").empty();
+    return active;
+}
+
+std::optional<ProxyConfig> GetHttpProxy() {
+    if (HasHttpProxyEnvironmentOverride()) {
+        static const auto proxy = ReadProxyConfig();
+        return proxy;
+    }
+
+    std::lock_guard lock(stored_proxy_mutex);
+    if (stored_proxy.enabled) {
+        return stored_proxy.config;
+    }
+    return std::nullopt;
 }
 
 } // namespace Common
