@@ -177,6 +177,11 @@ public:
          *      2 : bool, is proxy enabled
          */
         void GetConnectingProxyEnable(Kernel::HLERequestContext& ctx);
+        void GetConnectingProxyAuthType(Kernel::HLERequestContext& ctx);
+        void GetConnectingProxyPort(Kernel::HLERequestContext& ctx);
+        void GetConnectingProxyHost(Kernel::HLERequestContext& ctx);
+        void GetConnectingProxyUserName(Kernel::HLERequestContext& ctx);
+        void GetConnectingProxyPassword(Kernel::HLERequestContext& ctx);
 
         /**
          * AC::IsConnected service function
