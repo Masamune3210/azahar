@@ -42,7 +42,7 @@ ACT_A::ACT_A(std::shared_ptr<Module> act) : Module::Interface(std::move(act), "a
         {0x0403, &ACT_A::CommitConsoleAccount, "CommitConsoleAccount"},
         {0x0404, nullptr, "UnbindServerAccount"},
         {0x0405, nullptr, "DeleteConsoleAccount"},
-        {0x0407, nullptr, "UnloadConsoleAccount"},
+        {0x0407, &ACT_A::UnloadConsoleAccount, "UnloadConsoleAccount"},
         {0x0408, nullptr, "EnableAccountPasswordCache"},
         {0x0409, &ACT_A::SetDefaultAccount, "SetDefaultAccount"},
         {0x040A, nullptr, "ReplaceAccountId"},
