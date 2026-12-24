@@ -68,6 +68,7 @@ public:
         void GetAccountInfo(Kernel::HLERequestContext& ctx);
         void CreateConsoleAccount(Kernel::HLERequestContext& ctx);
         void CommitConsoleAccount(Kernel::HLERequestContext& ctx);
+        void LoadConsoleAccount(Kernel::HLERequestContext& ctx);
         void SetDefaultAccount(Kernel::HLERequestContext& ctx);
         void UnloadConsoleAccount(Kernel::HLERequestContext& ctx);
     };
@@ -81,7 +82,9 @@ private:
     Result InitializeAccountState();
     Result CreateConsoleAccount();
     Result CommitConsoleAccount(u8 slot);
+    Result LoadConsoleAccount(u32 slot);
     Result SetDefaultAccount(u8 slot);
+    Result UnloadConsoleAccount();
     Result GetCommonInfoValue(u32 block_id, u8& value);
     Result LoadAccountStateLocked();
     Result SaveAccountStateLocked() const;
@@ -91,6 +94,7 @@ private:
     std::array<AccountSlot, 8> account_slots{};
     u32 next_persistent_id{1};
     u32 default_account_id{};
+    u32 loaded_account_id{};
     bool accounts_loaded{};
     bool savedata_available{};
     mutable std::mutex account_mutex;
