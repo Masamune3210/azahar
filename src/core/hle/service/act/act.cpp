@@ -4,6 +4,10 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
+#include <iterator>
+#include <limits>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include "common/archives.h"
@@ -21,8 +25,337 @@ SERIALIZE_EXPORT_IMPL(Service::ACT::Module)
 SERVICE_CONSTRUCT_IMPL(Service::ACT::Module)
 
 namespace Service::ACT {
+namespace {
+
+constexpr std::string_view AccountStateHeader = "Azahar ACT account state v1\n";
+constexpr std::string_view CommonDataHeader = "AccountManager_20120607\n";
+
+std::string GetACTSaveRoot() {
+    return FileSys::GetSystemSaveDataPath(
+        FileSys::GetSystemSaveDataContainerPath(FileUtil::GetUserPath(FileUtil::UserPath::NANDDir)),
+        FileSys::ConstructSystemSaveDataBinaryPath(0, 0x00010038));
+}
+
+std::string_view GetProperty(std::string_view data, std::string_view key) {
+    const auto position = data.find(key);
+    if (position == std::string_view::npos || (position != 0 && data[position - 1] != '\n')) {
+        return {};
+    }
+    const auto start = position + key.size();
+    const auto end = data.find_first_of("\r\n", start);
+    return data.substr(start, end == std::string_view::npos ? data.size() - start : end - start);
+}
+
+bool ParseU32(std::string_view value, u32& result, int base = 10) {
+    if (value.empty()) {
+        return false;
+    }
+    const auto [end, error] =
+        std::from_chars(value.data(), value.data() + value.size(), result, base);
+    return error == std::errc{} && end == value.data() + value.size();
+}
+
+Result ACTFileError() {
+    return Result(static_cast<ErrorDescription>(ErrDescriptions::FileIOError), ErrorModule::ACT,
+                  ErrorSummary::Internal, ErrorLevel::Permanent);
+}
+
+Result ACTAccountError(u32 description, ErrorSummary summary = ErrorSummary::InvalidState) {
+    return Result(description, ErrorModule::ACT, summary, ErrorLevel::Permanent);
+}
+
+Result ACTNotInitialized() {
+    return Result(ErrorDescription::NotInitialized, ErrorModule::ACT, ErrorSummary::InvalidState,
+                  ErrorLevel::Permanent);
+}
+
+} // namespace
 
 Module::Module(Core::System& system_) : system(system_) {}
+
+Result Module::InitializeAccountState() {
+    std::scoped_lock lock(account_mutex);
+    return LoadAccountStateLocked();
+}
+
+Result Module::LoadAccountStateLocked() {
+    if (accounts_loaded) {
+        return ResultSuccess;
+    }
+
+    const auto state_path = GetACTSaveRoot() + "azahar_accounts.dat";
+    if (FileUtil::Exists(state_path)) {
+        FileUtil::IOFile file(state_path, "rb");
+        if (!file.IsOpen() || file.GetSize() > 4096) {
+            return ACTFileError();
+        }
+        std::string data(static_cast<std::size_t>(file.GetSize()), '\0');
+        if (file.ReadBytes(data.data(), data.size()) != data.size()) {
+            return ACTFileError();
+        }
+
+        std::istringstream input(data);
+        std::string line;
+        const auto read_field = [&input, &line](std::string_view key, std::string_view& value) {
+            if (!std::getline(input, line)) {
+                return false;
+            }
+            if (!line.empty() && line.back() == '\r') {
+                line.pop_back();
+            }
+            if (!line.starts_with(key)) {
+                return false;
+            }
+            value = std::string_view(line).substr(key.size());
+            return true;
+        };
+        if (!std::getline(input, line) ||
+            line != AccountStateHeader.substr(0, AccountStateHeader.size() - 1)) {
+            return ACTAccountError(ErrDescriptions::FileVersionMismatch,
+                                   ErrorSummary::InvalidArgument);
+        }
+
+        std::string_view field;
+        u32 loaded_next_id{};
+        u32 loaded_default_id{};
+        if (!read_field("NextPersistentId=", field) || !ParseU32(field, loaded_next_id) ||
+            loaded_next_id == 0 || !read_field("DefaultAccountPersistentId=", field) ||
+            !ParseU32(field, loaded_default_id)) {
+            return ACTAccountError(ErrDescriptions::InvalidFormat, ErrorSummary::InvalidArgument);
+        }
+
+        std::array<AccountSlot, 8> loaded_slots{};
+        for (std::size_t i = 0; i < loaded_slots.size(); ++i) {
+            const std::string key = "AccountSlot" + std::to_string(i) + "=";
+            if (!read_field(key, field)) {
+                return ACTAccountError(ErrDescriptions::InvalidFormat,
+                                       ErrorSummary::InvalidArgument);
+            }
+            const auto separator = field.find(',');
+            u32 persistent_id{};
+            u32 committed{};
+            if (separator == std::string_view::npos ||
+                !ParseU32(field.substr(0, separator), persistent_id) ||
+                !ParseU32(field.substr(separator + 1), committed) || committed > 1 ||
+                (persistent_id == 0 && committed != 0)) {
+                return ACTAccountError(ErrDescriptions::InvalidFormat,
+                                       ErrorSummary::InvalidArgument);
+            }
+            loaded_slots[i] = {persistent_id, committed != 0};
+            if (persistent_id != 0) {
+                for (std::size_t previous = 0; previous < i; ++previous) {
+                    if (loaded_slots[previous].persistent_id == persistent_id) {
+                        return ACTAccountError(ErrDescriptions::InvalidFormat,
+                                               ErrorSummary::InvalidArgument);
+                    }
+                }
+            }
+        }
+        while (std::getline(input, line)) {
+            if (!line.empty() && line != "\r") {
+                return ACTAccountError(ErrDescriptions::InvalidFormat,
+                                       ErrorSummary::InvalidArgument);
+            }
+        }
+
+        account_slots = loaded_slots;
+        next_persistent_id = loaded_next_id;
+        default_account_id = loaded_default_id;
+        savedata_available = true;
+        bool removed_uncommitted{};
+        for (auto& slot : account_slots) {
+            if (slot.persistent_id != 0 && !slot.committed) {
+                slot = {};
+                removed_uncommitted = true;
+            }
+        }
+        if (removed_uncommitted) {
+            const Result save_result = SaveAccountStateLocked();
+            if (save_result.IsError()) {
+                return save_result;
+            }
+        }
+        accounts_loaded = true;
+        return ResultSuccess;
+    }
+
+    const auto common_path = GetACTSaveRoot() + "common.dat";
+    if (FileUtil::Exists(common_path)) {
+        FileUtil::IOFile file(common_path, "rb");
+        if (!file.IsOpen() || file.GetSize() > 65536) {
+            return ACTNotInitialized();
+        }
+        std::string data(static_cast<std::size_t>(file.GetSize()), '\0');
+        if (file.ReadBytes(data.data(), data.size()) != data.size() ||
+            !data.starts_with(CommonDataHeader)) {
+            return ACTNotInitialized();
+        }
+        auto list = GetProperty(data, "PersistentIdList=");
+        const auto default_id = GetProperty(data, "DefaultAccountPersistentId=");
+        std::array<AccountSlot, 8> loaded_slots{};
+        for (auto& slot : loaded_slots) {
+            const auto end = list.find("\\0");
+            if (end == std::string_view::npos) {
+                return ACTNotInitialized();
+            }
+            const auto text_id = list.substr(0, end);
+            u32 persistent_id{};
+            if (text_id.empty() || !ParseU32(text_id, persistent_id, 16)) {
+                return ACTNotInitialized();
+            }
+            slot = {persistent_id, persistent_id != 0};
+            list.remove_prefix(end + 2);
+        }
+        u32 loaded_default_id{};
+        if (!default_id.empty() && !ParseU32(default_id, loaded_default_id, 16)) {
+            return ACTNotInitialized();
+        }
+        account_slots = loaded_slots;
+        default_account_id = loaded_default_id;
+        for (const auto& slot : account_slots) {
+            if (slot.persistent_id >= next_persistent_id &&
+                slot.persistent_id != std::numeric_limits<u32>::max()) {
+                next_persistent_id = slot.persistent_id + 1;
+            }
+        }
+        savedata_available = true;
+    }
+
+    accounts_loaded = true;
+    return ResultSuccess;
+}
+
+Result Module::SaveAccountStateLocked() const {
+    const auto path = GetACTSaveRoot() + "azahar_accounts.dat";
+    const auto temporary_path = path + ".tmp";
+    if (!FileUtil::CreateFullPath(temporary_path)) {
+        return ACTFileError();
+    }
+
+    std::string data(AccountStateHeader);
+    data += "NextPersistentId=" + std::to_string(next_persistent_id) + "\n";
+    data += "DefaultAccountPersistentId=" + std::to_string(default_account_id) + "\n";
+    for (std::size_t i = 0; i < account_slots.size(); ++i) {
+        data += "AccountSlot" + std::to_string(i) + "=" +
+                std::to_string(account_slots[i].persistent_id) + "," +
+                (account_slots[i].committed ? "1\n" : "0\n");
+    }
+
+    {
+        FileUtil::IOFile file(temporary_path, "wb");
+        if (!file.IsOpen() || file.WriteBytes(data.data(), data.size()) != data.size() ||
+            !file.Flush()) {
+            FileUtil::Delete(temporary_path);
+            return ACTFileError();
+        }
+    }
+    if (!FileUtil::Rename(temporary_path, path)) {
+        FileUtil::Delete(temporary_path);
+        return ACTFileError();
+    }
+    return ResultSuccess;
+}
+
+Result Module::CreateConsoleAccount() {
+    std::scoped_lock lock(account_mutex);
+    Result result = LoadAccountStateLocked();
+    if (result.IsError()) {
+        return result;
+    }
+
+    const auto free_slot =
+        std::find_if(account_slots.begin(), account_slots.end(),
+                     [](const AccountSlot& slot) { return slot.persistent_id == 0; });
+    if (free_slot == account_slots.end()) {
+        return ACTAccountError(ErrDescriptions::SlotsFull, ErrorSummary::OutOfResource);
+    }
+
+    const u32 previous_next_id = next_persistent_id;
+    const bool previous_savedata_available = savedata_available;
+    u32 persistent_id = next_persistent_id;
+    for (std::size_t attempt = 0; attempt <= account_slots.size(); ++attempt) {
+        if (persistent_id == 0) {
+            persistent_id = 1;
+        }
+        const bool duplicate = std::any_of(account_slots.begin(), account_slots.end(),
+                                           [persistent_id](const AccountSlot& slot) {
+                                               return slot.persistent_id == persistent_id;
+                                           });
+        if (!duplicate) {
+            break;
+        }
+        ++persistent_id;
+    }
+    if (std::any_of(account_slots.begin(), account_slots.end(),
+                    [persistent_id](const AccountSlot& slot) {
+                        return slot.persistent_id == persistent_id;
+                    })) {
+        return ACTAccountError(ErrDescriptions::SlotsFull, ErrorSummary::OutOfResource);
+    }
+
+    *free_slot = {persistent_id, false};
+    next_persistent_id = persistent_id + 1;
+    if (next_persistent_id == 0) {
+        next_persistent_id = 1;
+    }
+    savedata_available = true;
+    result = SaveAccountStateLocked();
+    if (result.IsError()) {
+        *free_slot = {};
+        next_persistent_id = previous_next_id;
+        savedata_available = previous_savedata_available;
+    }
+    return result;
+}
+
+Result Module::CommitConsoleAccount(u8 slot_number) {
+    std::scoped_lock lock(account_mutex);
+    Result result = LoadAccountStateLocked();
+    if (result.IsError()) {
+        return result;
+    }
+    if (slot_number == 0 || slot_number > account_slots.size() ||
+        account_slots[slot_number - 1].persistent_id == 0) {
+        return ACTAccountError(ErrDescriptions::AccountNotFound, ErrorSummary::NotFound);
+    }
+
+    auto& slot = account_slots[slot_number - 1];
+    const bool was_committed = slot.committed;
+    slot.committed = true;
+    result = SaveAccountStateLocked();
+    if (result.IsError()) {
+        slot.committed = was_committed;
+    }
+    return result;
+}
+
+Result Module::GetCommonInfoValue(u32 block_id, u8& value) {
+    std::scoped_lock lock(account_mutex);
+    const Result result = LoadAccountStateLocked();
+    if (result.IsError()) {
+        return result;
+    }
+    if (!savedata_available) {
+        return ACTNotInitialized();
+    }
+
+    if (block_id == 1) {
+        value = static_cast<u8>(
+            std::count_if(account_slots.begin(), account_slots.end(),
+                          [](const AccountSlot& slot) { return slot.persistent_id != 0; }));
+        return ResultSuccess;
+    }
+
+    const auto default_slot =
+        std::find_if(account_slots.begin(), account_slots.end(), [this](const auto& slot) {
+            return slot.persistent_id == default_account_id && slot.persistent_id != 0;
+        });
+    if (default_slot == account_slots.end()) {
+        return ACTNotInitialized();
+    }
+    value = static_cast<u8>(std::distance(account_slots.begin(), default_slot) + 1);
+    return ResultSuccess;
+}
 
 Module::Interface::Interface(std::shared_ptr<Module> act, const char* name)
     : ServiceFramework(name, 3), act(std::move(act)) {}
@@ -41,7 +374,7 @@ void Module::Interface::Initialize(Kernel::HLERequestContext& ctx) {
               sdk_version, shared_memory_size, caller_pid);
 
     IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
-    rb.Push(ResultSuccess);
+    rb.Push(act->InitializeAccountState());
 }
 
 void Module::Interface::GetErrorCode(Kernel::HLERequestContext& ctx) {
@@ -73,67 +406,36 @@ void Module::Interface::GetCommonInfo(Kernel::HLERequestContext& ctx) {
         return;
     }
     if (size != 1 || output.GetSize() < size) {
-        reply(Result(ErrorDescription::InvalidSize, ErrorModule::ACT,
-                     ErrorSummary::InvalidArgument, ErrorLevel::Permanent));
+        reply(Result(ErrorDescription::InvalidSize, ErrorModule::ACT, ErrorSummary::InvalidArgument,
+                     ErrorLevel::Permanent));
         return;
     }
 
-    const auto root = FileSys::GetSystemSaveDataPath(
-        FileSys::GetSystemSaveDataContainerPath(FileUtil::GetUserPath(FileUtil::UserPath::NANDDir)),
-        FileSys::ConstructSystemSaveDataBinaryPath(0, 0x00010038));
-    FileUtil::IOFile file(root + "common.dat", "rb");
-    const Result missing(ErrorDescription::NotInitialized, ErrorModule::ACT,
-                         ErrorSummary::InvalidState, ErrorLevel::Permanent);
-    if (!file.IsOpen() || file.GetSize() > 65536) {
-        reply(missing);
-        return;
-    }
-    std::string data(static_cast<std::size_t>(file.GetSize()), '\0');
-    if (file.ReadBytes(data.data(), data.size()) != data.size() ||
-        !data.starts_with("AccountManager_20120607\n")) {
-        reply(missing);
-        return;
-    }
-
-    const auto property = [&data](std::string_view key) -> std::string_view {
-        const auto pos = data.find(key);
-        if (pos == std::string::npos || (pos != 0 && data[pos - 1] != '\n')) {
-            return {};
-        }
-        const auto start = pos + key.size();
-        return std::string_view(data).substr(start, data.find_first_of("\r\n", start) - start);
-    };
-    auto list = property("PersistentIdList=");
-    const auto default_id = property("DefaultAccountPersistentId=");
-    std::array<std::string_view, 8> slots{};
-    for (auto& slot : slots) {
-        const auto end = list.find("\\0");
-        if (end == std::string_view::npos) {
-            reply(missing);
-            return;
-        }
-        slot = list.substr(0, end);
-        list.remove_prefix(end + 2);
-    }
-    const auto count = std::count_if(slots.begin(), slots.end(), [](auto id) {
-        return !id.empty() && id != "0" && id != "00000000";
-    });
     u8 value{};
-    if (block_id == 1) {
-        value = static_cast<u8>(count);
-    } else {
-        const auto it = std::find(slots.begin(), slots.end(), default_id);
-        if (default_id.empty() || default_id == "0" || default_id == "00000000" ||
-            it == slots.end()) {
-            reply(missing);
-            return;
-        }
-        // HLE does not yet support loading a different current account.
-        // Until then, the current account is the saved default account.
-        value = static_cast<u8>(it - slots.begin() + 1);
+    const Result result = act->GetCommonInfoValue(block_id, value);
+    if (result.IsError()) {
+        reply(result);
+        return;
     }
     output.Write(&value, 0, sizeof(value));
     reply(ResultSuccess);
+}
+
+void Module::Interface::CreateConsoleAccount(Kernel::HLERequestContext& ctx) {
+    IPC::RequestParser rp(ctx);
+    const Result result = act->CreateConsoleAccount();
+    LOG_DEBUG(Service_ACT, "called result={:08X}", result.raw);
+    IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
+    rb.Push(result);
+}
+
+void Module::Interface::CommitConsoleAccount(Kernel::HLERequestContext& ctx) {
+    IPC::RequestParser rp(ctx);
+    const auto account_slot = rp.Pop<u8>();
+    const Result result = act->CommitConsoleAccount(account_slot);
+    LOG_DEBUG(Service_ACT, "called account_slot={:02X}, result={:08X}", account_slot, result.raw);
+    IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
+    rb.Push(result);
 }
 
 void Module::Interface::GetAccountInfo(Kernel::HLERequestContext& ctx) {
@@ -153,6 +455,14 @@ void Module::Interface::GetAccountInfo(Kernel::HLERequestContext& ctx) {
 template <class Archive>
 void Module::serialize(Archive& ar, const unsigned int) {
     DEBUG_SERIALIZATION_POINT;
+    ar & next_persistent_id;
+    ar & default_account_id;
+    ar & accounts_loaded;
+    ar & savedata_available;
+    for (auto& slot : account_slots) {
+        ar & slot.persistent_id;
+        ar & slot.committed;
+    }
 }
 SERIALIZE_IMPL(Module)
 
