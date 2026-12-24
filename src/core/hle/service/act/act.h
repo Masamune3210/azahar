@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include <array>
+#include <mutex>
 #include "core/hle/service/service.h"
 
 namespace Core {
@@ -64,11 +66,31 @@ public:
         void GetCommonInfo(Kernel::HLERequestContext& ctx);
 
         void GetAccountInfo(Kernel::HLERequestContext& ctx);
+        void CreateConsoleAccount(Kernel::HLERequestContext& ctx);
+        void CommitConsoleAccount(Kernel::HLERequestContext& ctx);
     };
 
 private:
+    struct AccountSlot {
+        u32 persistent_id{};
+        bool committed{};
+    };
+
+    Result InitializeAccountState();
+    Result CreateConsoleAccount();
+    Result CommitConsoleAccount(u8 slot);
+    Result GetCommonInfoValue(u32 block_id, u8& value);
+    Result LoadAccountStateLocked();
+    Result SaveAccountStateLocked() const;
+
     [[maybe_unused]]
     Core::System& system;
+    std::array<AccountSlot, 8> account_slots{};
+    u32 next_persistent_id{1};
+    u32 default_account_id{};
+    bool accounts_loaded{};
+    bool savedata_available{};
+    mutable std::mutex account_mutex;
 
     template <class Archive>
     void serialize(Archive& ar, const unsigned int);
