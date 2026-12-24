@@ -284,7 +284,13 @@ void ThreadManager::TerminateProcessThreads(std::shared_ptr<Process> process) {
 }
 
 void ThreadManager::ThreadWakeupCallback(u64 thread_id, s64 cycles_late) {
-    std::shared_ptr<Thread> thread = SharedFrom(wakeup_callback_table.at(thread_id));
+    const auto thread_it = wakeup_callback_table.find(thread_id);
+    if (thread_it == wakeup_callback_table.end()) {
+        LOG_WARNING(Kernel, "Ignoring wakeup callback for terminated thread {:08X}", thread_id);
+        return;
+    }
+
+    std::shared_ptr<Thread> thread = SharedFrom(thread_it->second);
     if (thread == nullptr) {
         LOG_CRITICAL(Kernel, "Callback fired for invalid thread {:08X}", thread_id);
         return;
