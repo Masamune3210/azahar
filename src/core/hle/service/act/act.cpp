@@ -500,6 +500,13 @@ void Module::Interface::SetDefaultAccount(Kernel::HLERequestContext& ctx) {
     rb.Push(result);
 }
 
+void Module::Interface::UnloadConsoleAccount(Kernel::HLERequestContext& ctx) {
+    IPC::RequestParser rp(ctx);
+    LOG_DEBUG(Service_ACT, "(STUBBED) called; no loaded account state is tracked");
+    IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
+    rb.Push(ResultSuccess);
+}
+
 void Module::Interface::GetAccountInfo(Kernel::HLERequestContext& ctx) {
     IPC::RequestParser rp(ctx);
     const auto account_slot = rp.Pop<u8>();

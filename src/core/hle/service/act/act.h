@@ -69,6 +69,7 @@ public:
         void CreateConsoleAccount(Kernel::HLERequestContext& ctx);
         void CommitConsoleAccount(Kernel::HLERequestContext& ctx);
         void SetDefaultAccount(Kernel::HLERequestContext& ctx);
+        void UnloadConsoleAccount(Kernel::HLERequestContext& ctx);
     };
 
 private:
