@@ -68,6 +68,7 @@ public:
         void GetAccountInfo(Kernel::HLERequestContext& ctx);
         void CreateConsoleAccount(Kernel::HLERequestContext& ctx);
         void CommitConsoleAccount(Kernel::HLERequestContext& ctx);
+        void SetDefaultAccount(Kernel::HLERequestContext& ctx);
     };
 
 private:
@@ -79,6 +80,7 @@ private:
     Result InitializeAccountState();
     Result CreateConsoleAccount();
     Result CommitConsoleAccount(u8 slot);
+    Result SetDefaultAccount(u8 slot);
     Result GetCommonInfoValue(u32 block_id, u8& value);
     Result LoadAccountStateLocked();
     Result SaveAccountStateLocked() const;

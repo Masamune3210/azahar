@@ -362,6 +362,26 @@ Result Module::CommitConsoleAccount(u8 slot_number) {
     return result;
 }
 
+Result Module::SetDefaultAccount(u8 slot_number) {
+    std::scoped_lock lock(account_mutex);
+    Result result = LoadAccountStateLocked();
+    if (result.IsError()) {
+        return result;
+    }
+    if (slot_number == 0 || slot_number > account_slots.size() ||
+        account_slots[slot_number - 1].persistent_id == 0) {
+        return ACTAccountError(ErrDescriptions::AccountNotFound, ErrorSummary::NotFound);
+    }
+
+    const u32 previous_default_id = default_account_id;
+    default_account_id = account_slots[slot_number - 1].persistent_id;
+    result = SaveAccountStateLocked();
+    if (result.IsError()) {
+        default_account_id = previous_default_id;
+    }
+    return result;
+}
+
 Result Module::GetCommonInfoValue(u32 block_id, u8& value) {
     std::scoped_lock lock(account_mutex);
     const Result result = LoadAccountStateLocked();
@@ -466,6 +486,15 @@ void Module::Interface::CommitConsoleAccount(Kernel::HLERequestContext& ctx) {
     IPC::RequestParser rp(ctx);
     const auto account_slot = rp.Pop<u8>();
     const Result result = act->CommitConsoleAccount(account_slot);
+    LOG_DEBUG(Service_ACT, "called account_slot={:02X}, result={:08X}", account_slot, result.raw);
+    IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
+    rb.Push(result);
+}
+
+void Module::Interface::SetDefaultAccount(Kernel::HLERequestContext& ctx) {
+    IPC::RequestParser rp(ctx);
+    const auto account_slot = rp.Pop<u8>();
+    const Result result = act->SetDefaultAccount(account_slot);
     LOG_DEBUG(Service_ACT, "called account_slot={:02X}, result={:08X}", account_slot, result.raw);
     IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
     rb.Push(result);
