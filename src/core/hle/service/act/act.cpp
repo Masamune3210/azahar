@@ -10,6 +10,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <fmt/format.h>
 #include "common/archives.h"
 #include "common/file_util.h"
 #include "core/core.h"
@@ -193,6 +194,7 @@ Result Module::LoadAccountStateLocked() {
         auto list = GetProperty(data, "PersistentIdList=");
         const auto default_id = GetProperty(data, "DefaultAccountPersistentId=");
         std::array<AccountSlot, 8> loaded_slots{};
+        const auto save_root = GetACTSaveRoot();
         for (auto& slot : loaded_slots) {
             const auto end = list.find("\\0");
             if (end == std::string_view::npos) {
@@ -205,6 +207,34 @@ Result Module::LoadAccountStateLocked() {
             }
             slot = {persistent_id, persistent_id != 0};
             list.remove_prefix(end + 2);
+
+            if (slot.persistent_id == 0) {
+                continue;
+            }
+            const auto account_path =
+                save_root + fmt::format("{:08x}/account.dat", slot.persistent_id);
+            if (!FileUtil::Exists(account_path)) {
+                continue;
+            }
+            FileUtil::IOFile account_file(account_path, "rb");
+            if (!account_file.IsOpen() || account_file.GetSize() > 65536) {
+                return ACTFileError();
+            }
+            std::string account_data(static_cast<std::size_t>(account_file.GetSize()), '\0');
+            if (account_file.ReadBytes(account_data.data(), account_data.size()) !=
+                account_data.size()) {
+                return ACTFileError();
+            }
+            const auto stored_id = GetProperty(account_data, "PersistentId=");
+            const auto committed = GetProperty(account_data, "IsCommitted=");
+            u32 loaded_id{};
+            u32 loaded_committed{};
+            if (!ParseU32(stored_id, loaded_id, 16) || loaded_id != slot.persistent_id ||
+                !ParseU32(committed, loaded_committed, 16)) {
+                return ACTAccountError(ErrDescriptions::InvalidFormat,
+                                       ErrorSummary::InvalidArgument);
+            }
+            slot.committed = loaded_committed != 0;
         }
         u32 loaded_default_id{};
         if (!default_id.empty() && !ParseU32(default_id, loaded_default_id, 16)) {
@@ -212,7 +242,10 @@ Result Module::LoadAccountStateLocked() {
         }
         account_slots = loaded_slots;
         default_account_id = loaded_default_id;
-        for (const auto& slot : account_slots) {
+        for (auto& slot : account_slots) {
+            if (slot.persistent_id != 0 && !slot.committed) {
+                slot = {};
+            }
             if (slot.persistent_id >= next_persistent_id &&
                 slot.persistent_id != std::numeric_limits<u32>::max()) {
                 next_persistent_id = slot.persistent_id + 1;
