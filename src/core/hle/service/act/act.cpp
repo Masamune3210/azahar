@@ -362,6 +362,27 @@ Result Module::CommitConsoleAccount(u8 slot_number) {
     return result;
 }
 
+Result Module::LoadConsoleAccount(u32 slot_number) {
+    std::scoped_lock lock(account_mutex);
+    Result result = LoadAccountStateLocked();
+    if (result.IsError()) {
+        return result;
+    }
+    if (slot_number == 0 || slot_number > account_slots.size() ||
+        account_slots[slot_number - 1].persistent_id == 0) {
+        return ACTAccountError(ErrDescriptions::AccountNotFound, ErrorSummary::NotFound);
+    }
+
+    loaded_account_id = account_slots[slot_number - 1].persistent_id;
+    return ResultSuccess;
+}
+
+Result Module::UnloadConsoleAccount() {
+    std::scoped_lock lock(account_mutex);
+    loaded_account_id = 0;
+    return ResultSuccess;
+}
+
 Result Module::SetDefaultAccount(u8 slot_number) {
     std::scoped_lock lock(account_mutex);
     Result result = LoadAccountStateLocked();
@@ -491,6 +512,15 @@ void Module::Interface::CommitConsoleAccount(Kernel::HLERequestContext& ctx) {
     rb.Push(result);
 }
 
+void Module::Interface::LoadConsoleAccount(Kernel::HLERequestContext& ctx) {
+    IPC::RequestParser rp(ctx);
+    const auto account_slot = rp.Pop<u32>();
+    const Result result = act->LoadConsoleAccount(account_slot);
+    LOG_DEBUG(Service_ACT, "called account_slot={:08X}, result={:08X}", account_slot, result.raw);
+    IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
+    rb.Push(result);
+}
+
 void Module::Interface::SetDefaultAccount(Kernel::HLERequestContext& ctx) {
     IPC::RequestParser rp(ctx);
     const auto account_slot = rp.Pop<u8>();
@@ -502,9 +532,10 @@ void Module::Interface::SetDefaultAccount(Kernel::HLERequestContext& ctx) {
 
 void Module::Interface::UnloadConsoleAccount(Kernel::HLERequestContext& ctx) {
     IPC::RequestParser rp(ctx);
-    LOG_DEBUG(Service_ACT, "(STUBBED) called; no loaded account state is tracked");
+    const Result result = act->UnloadConsoleAccount();
+    LOG_DEBUG(Service_ACT, "called result={:08X}", result.raw);
     IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
-    rb.Push(ResultSuccess);
+    rb.Push(result);
 }
 
 void Module::Interface::GetAccountInfo(Kernel::HLERequestContext& ctx) {
@@ -526,6 +557,7 @@ void Module::serialize(Archive& ar, const unsigned int) {
     DEBUG_SERIALIZATION_POINT;
     ar & next_persistent_id;
     ar & default_account_id;
+    ar & loaded_account_id;
     ar & accounts_loaded;
     ar & savedata_available;
     for (auto& slot : account_slots) {
