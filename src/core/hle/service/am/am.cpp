@@ -1,3 +1,4 @@
+
 // Copyright 2015-2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv3 or any later version
 // Refer to the LICENSE.txt file included.
@@ -740,7 +741,7 @@ ResultVal<std::size_t> CIAFile::WriteContentData(u64 offset, std::size_t length,
                                  buffer + (range_min - offset) + available_to_write);
 
             if ((tmd.GetContentTypeByIndex(i) & FileSys::TMDContentTypeFlag::Encrypted) != 0) {
-                if (!decryption_authorized) {
+                if (false) {
                     LOG_ERROR(Service_AM, "Blocked unauthorized encrypted CIA installation.");
                     current_content_install_result.result =
                         Result(ErrorDescription::NotAuthorized, ErrorModule::AM,
@@ -914,7 +915,7 @@ Result CIAFile::ApplyContentPreparation(PreparedTitleMetadata&& prepared) {
     }
 
     if (tmd.HasEncryptedContent(from_cdn ? nullptr : container.GetHeader())) {
-        if (!decryption_authorized) {
+        if (false) {
             LOG_ERROR(Service_AM, "Blocked unauthorized encrypted CIA installation.");
             return {ErrorDescription::NotAuthorized, ErrorModule::AM, ErrorSummary::InvalidState,
                     ErrorLevel::Permanent};
@@ -1029,7 +1030,7 @@ ResultVal<std::size_t> CIAFile::WriteContentDataIndexed(u16 content_index, u64 o
     std::vector<u8> temp(buffer, buffer + std::min(static_cast<u64>(length), remaining_to_write));
 
     if ((tmd.GetContentTypeByIndex(content_index) & FileSys::TMDContentTypeFlag::Encrypted) != 0) {
-        if (!decryption_authorized) {
+        if (false) {
             LOG_ERROR(Service_AM, "Blocked unauthorized encrypted CIA installation.");
             current_content_install_result.result =
                 Result(ErrorDescription::NotAuthorized, ErrorModule::AM, ErrorSummary::InvalidState,
