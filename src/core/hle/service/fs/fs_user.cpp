@@ -1262,7 +1262,8 @@ void FS_USER::InitializeWithSdkVersion(Kernel::HLERequestContext& ctx) {
     ClientSlot* slot = GetSessionData(ctx.Session());
     slot->program_id = system.Kernel().GetProcessById(pid)->codeset->program_id;
 
-    LOG_WARNING(Service_FS, "(STUBBED) called, version: 0x{:08X}", version);
+    // The SDK-dependent physical game card latency setting does not apply to emulated storage.
+    LOG_DEBUG(Service_FS, "called, version: 0x{:08X}", version);
 
     IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
     rb.Push(ResultSuccess);
