@@ -554,8 +554,8 @@ ResultVal<std::unique_ptr<DirectoryBackend>> NANDArchive::OpenDirectory(const Pa
 }
 
 u64 NANDArchive::GetFreeBytes() const {
-    // TODO: Stubbed to return 1GiB
-    return 1024 * 1024 * 1024;
+    // TODO: Report actual free space.
+    return STUBBED_NAND_FREE_BYTES;
 }
 
 ArchiveFactory_NAND::ArchiveFactory_NAND(const std::string& nand_directory, NANDArchiveType type)

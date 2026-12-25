@@ -70,6 +70,8 @@ enum class NANDArchiveType : u32 {
     TWL,  ///< Access to the TWL NAND directory
 };
 
+constexpr u64 STUBBED_NAND_FREE_BYTES = 1024ULL * 1024 * 1024;
+
 /// Archive backend for SDMC archive
 class NANDArchive : public ArchiveBackend {
 public:
