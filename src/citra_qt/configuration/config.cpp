@@ -4,7 +4,15 @@
 
 #include <algorithm>
 #include <array>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonParseError>
 #include <QKeySequence>
+#include <QMessageBox>
+#include <QSaveFile>
 #include <QSettings>
 #include <QVariant>
 #include <QVector>
@@ -18,6 +26,191 @@
 #include "input_common/main.h"
 #include "input_common/udp/client.h"
 #include "network/network.h"
+
+const std::array<QtConfig::DirectoryInfo, 11> QtConfig::directories{{
+    {FileUtil::UserPath::ConfigDir, "config",
+     QT_TRANSLATE_NOOP("ConfigureStorage", "Configuration")},
+    {FileUtil::UserPath::CheatsDir, "cheats", QT_TRANSLATE_NOOP("ConfigureStorage", "Cheats")},
+    {FileUtil::UserPath::SysDataDir, "sysdata",
+     QT_TRANSLATE_NOOP("ConfigureStorage", "System data")},
+    {FileUtil::UserPath::ShaderDir, "shaders", QT_TRANSLATE_NOOP("ConfigureStorage", "Shaders")},
+    {FileUtil::UserPath::LoadDir, "load",
+     QT_TRANSLATE_NOOP("ConfigureStorage", "Load (mods and textures)")},
+    {FileUtil::UserPath::DumpDir, "dump", QT_TRANSLATE_NOOP("ConfigureStorage", "Dumps")},
+    {FileUtil::UserPath::LogDir, "log", QT_TRANSLATE_NOOP("ConfigureStorage", "Logs")},
+    {FileUtil::UserPath::StatesDir, "states", QT_TRANSLATE_NOOP("ConfigureStorage", "Save states")},
+    {FileUtil::UserPath::IconsDir, "icons", QT_TRANSLATE_NOOP("ConfigureStorage", "Icons")},
+    {FileUtil::UserPath::DLLDir, "dll", QT_TRANSLATE_NOOP("ConfigureStorage", "DLLs")},
+    {FileUtil::UserPath::CacheDir, "cache", QT_TRANSLATE_NOOP("ConfigureStorage", "Cache")},
+}};
+
+namespace {
+QStringList configured_directories;
+
+QString DirectorySettingsPath(const QString& name) {
+    return QDir(QString::fromStdString(FileUtil::GetUserPath(FileUtil::UserPath::UserDir)))
+        .filePath(name);
+}
+
+QString NormalizeDirectory(const QString& path) {
+    return QDir::cleanPath(QDir::fromNativeSeparators(path));
+}
+
+bool ValidateDirectory(const QtConfig::DirectoryInfo& info, const QString& directory,
+                       QString& error, bool allow_missing_config) {
+    const QFileInfo dir(directory);
+    if (!dir.isAbsolute() || !dir.isDir()) {
+        error = QObject::tr("The selected directory does not exist or is not absolute: %1")
+                    .arg(directory);
+        return false;
+    }
+    if (info.path != FileUtil::UserPath::ConfigDir) {
+        return true;
+    }
+    QFile config(QDir(directory).filePath(QStringLiteral("qt-config.ini")));
+    if (allow_missing_config && !QFileInfo::exists(config.fileName())) {
+        return true;
+    }
+    if (!config.open(QIODevice::ReadOnly) || config.size() == 0) {
+        error = QObject::tr("The directory must contain a readable, non-empty qt-config.ini: %1")
+                    .arg(directory);
+        return false;
+    }
+    QSettings settings(config.fileName(), QSettings::IniFormat);
+    settings.sync();
+    if (settings.status() != QSettings::NoError) {
+        error = QObject::tr("Unable to read the configuration file in %1 (status %2).")
+                    .arg(directory)
+                    .arg(static_cast<int>(settings.status()));
+        return false;
+    }
+    return true;
+}
+} // namespace
+
+bool QtConfig::InitializeConfigDirectory(QString& error) {
+    const QString settings_path = DirectorySettingsPath(QStringLiteral("user-directories.json"));
+    const QString legacy_path = DirectorySettingsPath(QStringLiteral("config-directory.txt"));
+    QJsonObject overrides;
+    if (QFileInfo::exists(settings_path)) {
+        QFile file(settings_path);
+        if (!file.open(QIODevice::ReadOnly)) {
+            error = QObject::tr("Unable to read directory settings %1: %2")
+                        .arg(settings_path, file.errorString());
+            return false;
+        }
+        const QByteArray data = file.readAll();
+        QJsonParseError parse_error;
+        const QJsonDocument document = QJsonDocument::fromJson(data, &parse_error);
+        if (file.error() != QFileDevice::NoError || parse_error.error != QJsonParseError::NoError ||
+            !document.isObject()) {
+            error = QObject::tr("Unable to parse directory settings: %1").arg(settings_path);
+            return false;
+        }
+        overrides = document.object();
+    } else if (QFileInfo::exists(legacy_path)) {
+        QFile file(legacy_path);
+        if (!file.open(QIODevice::ReadOnly)) {
+            error = QObject::tr("Unable to read directory settings %1: %2")
+                        .arg(legacy_path, file.errorString());
+            return false;
+        }
+        const QByteArray data = file.readAll();
+        if (file.error() != QFileDevice::NoError) {
+            error = QObject::tr("Unable to read directory settings %1: %2")
+                        .arg(legacy_path, file.errorString());
+            return false;
+        }
+        overrides.insert(QStringLiteral("config"), QString::fromUtf8(data));
+    }
+
+    QStringList paths;
+    for (const auto& info : directories) {
+        const QString key = QString::fromLatin1(info.key);
+        const QString default_path =
+            QString::fromStdString(FileUtil::GetDefaultUserPath(info.path));
+        if (overrides.contains(key) && !overrides.value(key).isString()) {
+            error = QObject::tr("Invalid directory setting: %1").arg(key);
+            return false;
+        }
+        const QString path =
+            overrides.contains(key) ? overrides.value(key).toString() : default_path;
+        if (overrides.contains(key) && !ValidateDirectory(info, path, error, true)) {
+            error +=
+                QObject::tr("\n\nRestore the directory or edit the directory settings file: %1")
+                    .arg(QFileInfo::exists(settings_path) ? settings_path : legacy_path);
+            return false;
+        }
+        if (overrides.contains(key) && info.path == FileUtil::UserPath::ConfigDir &&
+            !QFileInfo::exists(QDir(path).filePath(QStringLiteral("qt-config.ini"))) &&
+            QMessageBox::question(
+                nullptr, QObject::tr("Configuration directory"),
+                QObject::tr("The configuration file is missing from %1. Create a new default "
+                            "configuration? Choose No to exit without changing any settings.")
+                    .arg(path),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
+            error = QObject::tr("No configuration was loaded.");
+            return false;
+        }
+        paths.append(path);
+    }
+    for (std::size_t i = 0; i < directories.size(); ++i) {
+        if (overrides.contains(QString::fromLatin1(directories[i].key))) {
+            FileUtil::UpdateUserPath(directories[i].path,
+                                     paths.at(static_cast<int>(i)).toStdString());
+            if (NormalizeDirectory(QString::fromStdString(FileUtil::GetUserPath(
+                    directories[i].path))) != NormalizeDirectory(paths.at(static_cast<int>(i)))) {
+                error =
+                    QObject::tr("Unable to use directory %1.").arg(paths.at(static_cast<int>(i)));
+                return false;
+            }
+        }
+    }
+    configured_directories = paths;
+    return true;
+}
+
+bool QtConfig::SetConfiguredDirectories(const QStringList& paths, QString& error) {
+    if (paths.size() != static_cast<qsizetype>(directories.size())) {
+        error = QObject::tr("Invalid directory selection.");
+        return false;
+    }
+    QJsonObject overrides;
+    for (std::size_t i = 0; i < directories.size(); ++i) {
+        const auto& info = directories[i];
+        const QString path = NormalizeDirectory(paths.at(static_cast<int>(i)));
+        const QString default_path =
+            NormalizeDirectory(QString::fromStdString(FileUtil::GetDefaultUserPath(info.path)));
+        const bool changed_config =
+            info.path == FileUtil::UserPath::ConfigDir &&
+            path != NormalizeDirectory(configured_directories.at(static_cast<int>(i)));
+        if ((path != default_path || changed_config) &&
+            !ValidateDirectory(info, path, error, false)) {
+            return false;
+        }
+        if (path != default_path) {
+            overrides.insert(QString::fromLatin1(info.key), path);
+        }
+    }
+    const QString settings_path = DirectorySettingsPath(QStringLiteral("user-directories.json"));
+    if (!QDir().mkpath(QFileInfo(settings_path).absolutePath())) {
+        error = QObject::tr("Unable to create the directory for %1.").arg(settings_path);
+        return false;
+    }
+    QSaveFile file(settings_path);
+    const QByteArray data = QJsonDocument(overrides).toJson();
+    if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
+        error = QObject::tr("Unable to save directory settings %1: %2")
+                    .arg(settings_path, file.errorString());
+        return false;
+    }
+    configured_directories = paths;
+    return true;
+}
+
+QStringList QtConfig::GetConfiguredDirectories() {
+    return configured_directories;
+}
 
 QtConfig::QtConfig(const std::string& config_name, ConfigType config_type) : type{config_type} {
     global = config_type == ConfigType::GlobalConfig;

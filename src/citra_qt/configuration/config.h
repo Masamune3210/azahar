@@ -7,8 +7,11 @@
 #include <array>
 #include <memory>
 #include <string>
+#include <QString>
+#include <QStringList>
 #include <QVariant>
 #include "citra_qt/uisettings.h"
+#include "common/file_util.h"
 #include "common/settings.h"
 
 class QSettings;
@@ -23,6 +26,16 @@ public:
 
     void Reload();
     void Save();
+
+    struct DirectoryInfo {
+        FileUtil::UserPath path;
+        const char* key;
+        const char* label;
+    };
+    static const std::array<DirectoryInfo, 11> directories;
+    static bool InitializeConfigDirectory(QString& error);
+    static bool SetConfiguredDirectories(const QStringList& paths, QString& error);
+    static QStringList GetConfiguredDirectories();
 
     static const std::array<int, Settings::NativeButton::NumButtons> default_buttons;
     static const std::array<std::array<int, 5>, Settings::NativeAnalog::NumAnalogs> default_analogs;
