@@ -5371,6 +5371,13 @@ int LaunchQtFrontend(int argc, char* argv[]) {
 
     QApplication app(argc, argv);
 
+    QString config_directory_error;
+    if (!QtConfig::InitializeConfigDirectory(config_directory_error)) {
+        QMessageBox::critical(nullptr, QObject::tr("Configuration directory"),
+                              config_directory_error);
+        return 1;
+    }
+
     // Required when using .qrc resources from within a static library.
     // See https://doc.qt.io/qt-5/resources.html#using-resources-in-a-library
     Q_INIT_RESOURCE(compatibility_list);

@@ -68,6 +68,22 @@ The recommended format for using Azahar on Linux is the Flatpak available on Fla
 
 Azahar is also available as an AppImage on the [Releases](https://github.com/azahar-emu/azahar/releases) page.
 
+# User data directories
+
+On desktop, **Emulation > Configure > System > Storage** can select locations for configuration,
+cheats, system data, shaders, load, dumps, logs, save states, icons, DLLs and cache. NAND and SDMC
+have separate controls on the same page; the screenshot location is configured under General.
+
+Changes to user data directories take effect after restart. Azahar does not move files: copy the
+existing directory contents to each selected location. The configuration directory must contain
+`qt-config.ini`; copy its `custom` folder too. Changes saved before closing remain in the old
+directory, so copy them again after closing if needed.
+
+Selections are stored in `user-directories.json` in Azahar's user data directory. If a selected
+directory is unavailable, restore it or edit this file before starting Azahar. Removing the file
+returns locations to their defaults without moving files; if an older `config-directory.txt` exists,
+it will still select its configuration directory until that file is removed or updated.
+
 # Build instructions
 
 Please refer this repository's [wiki](https://github.com/azahar-emu/azahar/wiki/Building-From-Source) for build instructions

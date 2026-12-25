@@ -3,8 +3,12 @@
 // Refer to the misc/licenses/gplv2.txt file included.
 
 #include <QDesktopServices>
+#include <QDir>
 #include <QFileDialog>
+#include <QFileInfo>
+#include <QMessageBox>
 #include <QUrl>
+#include "citra_qt/configuration/config.h"
 #include "citra_qt/configuration/configure_storage.h"
 #include "common/file_util.h"
 #include "common/settings.h"
@@ -13,7 +17,33 @@
 ConfigureStorage::ConfigureStorage(bool is_powered_on_, QWidget* parent)
     : QWidget(parent), ui(std::make_unique<Ui::ConfigureStorage>()), is_powered_on{is_powered_on_} {
     ui->setupUi(this);
+    directories = QtConfig::GetConfiguredDirectories();
+    for (const auto& info : QtConfig::directories) {
+        ui->directory_type->addItem(tr(info.label));
+    }
     SetConfiguration();
+
+    connect(ui->directory_type, &QComboBox::currentIndexChanged, this,
+            [this](int) { UpdateDirectoryDisplay(); });
+    connect(ui->open_config_dir, &QPushButton::clicked, this, [this]() {
+        QDesktopServices::openUrl(
+            QUrl::fromLocalFile(directories.at(ui->directory_type->currentIndex())));
+    });
+    connect(ui->change_config_dir, &QPushButton::clicked, this, [this]() {
+        const int index = ui->directory_type->currentIndex();
+        const QString path = QFileDialog::getExistingDirectory(
+            this, tr("Select Directory"), directories.at(index), QFileDialog::ShowDirsOnly);
+        if (!path.isEmpty()) {
+            directories[index] = QDir::cleanPath(path);
+            UpdateDirectoryDisplay();
+        }
+    });
+    connect(ui->default_config_dir, &QPushButton::clicked, this, [this]() {
+        const int index = ui->directory_type->currentIndex();
+        directories[index] = QString::fromStdString(FileUtil::GetDefaultUserPath(
+            QtConfig::directories.at(static_cast<std::size_t>(index)).path));
+        UpdateDirectoryDisplay();
+    });
 
     connect(ui->open_nand_dir, &QPushButton::clicked, []() {
         QString path = QString::fromStdString(FileUtil::GetUserPath(FileUtil::UserPath::NANDDir));
@@ -63,7 +93,15 @@ ConfigureStorage::ConfigureStorage(bool is_powered_on_, QWidget* parent)
 
 ConfigureStorage::~ConfigureStorage() = default;
 
+void ConfigureStorage::UpdateDirectoryDisplay() {
+    const int directory_index = ui->directory_type->currentIndex();
+    const QString directory = directories.at(directory_index);
+    ui->config_dir_path->setText(QDir::cleanPath(directory));
+    ui->open_config_dir->setEnabled(QFileInfo(directory).isDir());
+}
+
 void ConfigureStorage::SetConfiguration() {
+    UpdateDirectoryDisplay();
     ui->nand_group->setVisible(Settings::values.use_custom_storage.GetValue());
     QString nand_path = QString::fromStdString(FileUtil::GetUserPath(FileUtil::UserPath::NANDDir));
     ui->nand_dir_path->setText(nand_path);
@@ -97,6 +135,29 @@ void ConfigureStorage::ApplyConfiguration() {
     }
 }
 
+bool ConfigureStorage::ApplyDirectories() {
+    if (QtConfig::GetConfiguredDirectories() == directories) {
+        return true;
+    }
+    if (QMessageBox::question(
+            this, tr("Change User Data Directories"),
+            tr("The selected directories will be used after restarting Azahar. Files are not "
+               "copied or moved, and changes made in this session remain in the current "
+               "directories. Continue?"),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
+        return false;
+    }
+    QString error;
+    if (!QtConfig::SetConfiguredDirectories(directories, error)) {
+        QMessageBox::critical(this, tr("User Data Directories"), error);
+        return false;
+    }
+    return true;
+}
+
 void ConfigureStorage::RetranslateUI() {
     ui->retranslateUi(this);
+    for (std::size_t i = 0; i < QtConfig::directories.size(); ++i) {
+        ui->directory_type->setItemText(static_cast<int>(i), tr(QtConfig::directories[i].label));
+    }
 }

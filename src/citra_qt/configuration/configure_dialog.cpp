@@ -105,7 +105,7 @@ void ConfigureDialog::SetConfiguration() {
 }
 
 void ConfigureDialog::accept() {
-    if (web_tab->ValidateProxyConfiguration()) {
+    if (web_tab->ValidateProxyConfiguration() && storage_tab->ApplyDirectories()) {
         QDialog::accept();
     }
 }

@@ -5,6 +5,7 @@
 #pragma once
 
 #include <memory>
+#include <QStringList>
 #include <QWidget>
 
 namespace Ui {
@@ -19,9 +20,12 @@ public:
     ~ConfigureStorage() override;
 
     void ApplyConfiguration();
+    bool ApplyDirectories();
     void RetranslateUI();
     void SetConfiguration();
+    void UpdateDirectoryDisplay();
 
     std::unique_ptr<Ui::ConfigureStorage> ui;
     bool is_powered_on;
+    QStringList directories;
 };
