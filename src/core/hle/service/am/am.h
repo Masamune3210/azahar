@@ -859,6 +859,9 @@ public:
          */
         void QueryAvailableTitleDatabase(Kernel::HLERequestContext& ctx);
 
+        /// Returns stubbed TWL partition and title capacity/free-space values in bytes.
+        void GetTwlArchiveResourceInfo(Kernel::HLERequestContext& ctx);
+
         /**
          * AM::GetPersonalizedTicketInfoList service function
          *  Inputs:

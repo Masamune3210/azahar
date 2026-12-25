@@ -22,6 +22,7 @@
 #include "common/tar_file.h"
 #include "common/zstd_compression.h"
 #include "core/core.h"
+#include "core/file_sys/archive_nand.h"
 #include "core/file_sys/certificate.h"
 #include "core/file_sys/errors.h"
 #include "core/file_sys/ncch_container.h"
@@ -3837,6 +3838,16 @@ void Module::Interface::CheckContentRights(Kernel::HLERequestContext& ctx) {
     rb.Push(has_rights);
 
     LOG_DEBUG(Service_AM, "tid={:016x}, content_index={}", tid, content_index);
+}
+
+void Module::Interface::GetTwlArchiveResourceInfo(Kernel::HLERequestContext& ctx) {
+    IPC::RequestParser rp(ctx);
+    IPC::RequestBuilder rb = rp.MakeBuilder(9, 0);
+    rb.Push(ResultSuccess);
+    for (int i = 0; i < 4; ++i) {
+        rb.Push<u64>(FileSys::STUBBED_NAND_FREE_BYTES);
+    }
+    LOG_WARNING(Service_AM, "(STUBBED) TWL partition and title capacity/free space");
 }
 
 void Module::Interface::GetTicketLimitInfos(Kernel::HLERequestContext& ctx) {
