@@ -250,10 +250,34 @@ vcpkg_replace_string(
 $OverlayPorts = Join-Path $OverlayRoot "source\ports"
 $InstalledDir = Join-Path $DependencyRoot "installed"
 
-# Ninja owns normal CMake regeneration. This explicit configure is only a
-# bootstrap for a new or deliberately cleared build tree. If the toolchain,
-# generator, Qt path, or configure arguments change, remove CMakeCache.txt and
-# CMakeFiles before running this script so this bootstrap refreshes them.
+$qtVersionMatches = @(Select-String -LiteralPath (Join-Path $SourceDir "CMakeLists.txt") -Pattern '^\s*download_qt\(([0-9]+\.[0-9]+\.[0-9]+)\)\s*$')
+if ($qtVersionMatches.Count -ne 1) { throw "Could not determine the bundled Qt version from CMakeLists.txt." }
+$QtVersion = $qtVersionMatches[0].Matches[0].Groups[1].Value
+$QtRoot = Join-Path $BuildDir "externals\qt\$QtVersion\msvc2022_64"
+$QtPackageDir = Join-Path $QtRoot "lib\cmake\Qt6"
+
+function Test-QtCacheMatches([string]$CachePath, [string]$ExpectedRoot) {
+    if (-not (Test-Path -LiteralPath $CachePath)) { return $false }
+    $expectedRoot = $ExpectedRoot.Replace('\', '/').TrimEnd('/')
+    $entries = @(Select-String -LiteralPath $CachePath -Pattern '^(Qt6[^:]*_DIR|QT_HOST_PATH|QT_TARGET_PATH):[^=]*=(.*)$')
+    $found = @{}
+    foreach ($entry in $entries) {
+        $key = $entry.Matches[0].Groups[1].Value
+        $path = $entry.Matches[0].Groups[2].Value.Replace('\', '/').TrimEnd('/')
+        if ($path.EndsWith('-NOTFOUND', [StringComparison]::OrdinalIgnoreCase)) { continue }
+        if ($key -eq 'QT_HOST_PATH' -or $key -eq 'QT_TARGET_PATH') {
+            if (-not $path.Equals($expectedRoot, [StringComparison]::OrdinalIgnoreCase)) { return $false }
+        } elseif (-not $path.StartsWith("$expectedRoot/", [StringComparison]::OrdinalIgnoreCase)) {
+            return $false
+        }
+        $found[$key] = $true
+    }
+    return $found.ContainsKey('Qt6_DIR') -and $found.ContainsKey('Qt6Core_DIR') -and
+           $found.ContainsKey('QT_HOST_PATH') -and $found.ContainsKey('QT_TARGET_PATH')
+}
+
+# Ninja owns normal CMake regeneration. Refresh the cache if its Qt packages or
+# deployment tools don't all come from the bundled Qt installation.
 $cmakeArgs = @(
     "-S", $SourceDir,
     "-B", $BuildDir,
@@ -270,6 +294,11 @@ $cmakeArgs = @(
     "-DCMAKE_SHARED_LINKER_FLAGS=$LinkerFlags",
     "-DCMAKE_MODULE_LINKER_FLAGS=$LinkerFlags",
     "-DCMAKE_TOOLCHAIN_FILE=$VcpkgToolchain",
+    "-DUSE_SYSTEM_QT=OFF",
+    "-DQt6_DIR=$QtPackageDir",
+    "-DQT_HOST_PATH=$QtRoot",
+    "-DQT_TARGET_PATH=$QtRoot",
+    "-DCMAKE_PREFIX_PATH=$QtRoot",
     "-DVCPKG_TARGET_TRIPLET=x64-windows-release",
     "-DVCPKG_OVERLAY_TRIPLETS=$SourceDir\vcpkg-triplets",
     "-DVCPKG_OVERLAY_PORTS=$OverlayPorts",
@@ -289,13 +318,16 @@ $cmakeStateFiles = @(
     "$BuildDir\CMakeFiles\rules.ninja"
 )
 $missingCMakeState = @($cmakeStateFiles | Where-Object { -not (Test-Path -LiteralPath $_) })
-if ($missingCMakeState.Count -gt 0 -or -not (Select-String -Path "$BuildDir\CMakeCache.txt" -Pattern "^VCPKG_TARGET_TRIPLET:.*=x64-windows-release$" -Quiet) -or -not (Select-String -Path "$BuildDir\CMakeCache.txt" -Pattern ("^VCPKG_INSTALLED_DIR:.*=" + [regex]::Escape(($InstalledDir -replace "\\", "/")) + "$") -Quiet)) {
-    Write-Host "CMake build state is incomplete; bootstrapping it once..." -ForegroundColor Cyan
+if ($missingCMakeState.Count -gt 0 -or -not (Select-String -Path "$BuildDir\CMakeCache.txt" -Pattern "^VCPKG_TARGET_TRIPLET:.*=x64-windows-release$" -Quiet) -or -not (Select-String -Path "$BuildDir\CMakeCache.txt" -Pattern ("^VCPKG_INSTALLED_DIR:.*=" + [regex]::Escape(($InstalledDir -replace "\\", "/")) + "$") -Quiet) -or -not (Test-QtCacheMatches "$BuildDir\CMakeCache.txt" $QtRoot)) {
+    Write-Host "CMake build state is incomplete or uses a different Qt; refreshing it..." -ForegroundColor Cyan
     $bootstrapArgs = @("--fresh") + $cmakeArgs
     & $CMakePath @bootstrapArgs
     if ($LASTEXITCODE -ne 0) { Write-Error "CMake configure failed"; exit $LASTEXITCODE }
 } else {
     Write-Host "Using the existing Ninja-managed CMake build graph." -ForegroundColor DarkGray
+}
+if (-not (Test-QtCacheMatches "$BuildDir\CMakeCache.txt" $QtRoot)) {
+    throw "CMake resolved Qt packages or deployment tools outside $QtRoot. Refusing to build with mismatched Qt versions."
 }
 
 # Build
@@ -313,6 +345,9 @@ try {
     Write-Host "Build succeeded." -ForegroundColor Green
 } finally {
     Pop-Location
+}
+if (-not (Test-QtCacheMatches "$BuildDir\CMakeCache.txt" $QtRoot)) {
+    throw "CMake changed Qt packages or deployment tools during the build. Refusing to deploy mismatched Qt versions."
 }
 
 # Only reached if build succeeded (failures call exit above)
