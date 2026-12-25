@@ -906,6 +906,9 @@ public:
          */
         void CheckContentRights(Kernel::HLERequestContext& ctx);
 
+        /// Returns stubbed, empty ticket limit records for the requested titles.
+        void GetTicketLimitInfos(Kernel::HLERequestContext& ctx);
+
         /**
          * AM::CheckContentRightsIgnorePlatform service function
          *  Inputs:

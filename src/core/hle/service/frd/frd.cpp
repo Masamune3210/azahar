@@ -10,6 +10,7 @@
 #include "common/assert.h"
 #include "common/file_util.h"
 #include "common/logging/log.h"
+#include "common/swap.h"
 #include "core/core.h"
 #include "core/file_sys/archive_systemsavedata.h"
 #include "core/hle/applets/mii_selector.h"
@@ -25,6 +26,54 @@
 SERVICE_CONSTRUCT_IMPL(Service::FRD::Module)
 
 namespace Service::FRD {
+
+ResultVal<LoadedAccount> ReadSavedAccount(const std::string& root) {
+    constexpr std::array<u8, 8> config_header{'F', 'P', 'C', 'F', 0x21, 0x10, 0x10, 0x20};
+    constexpr std::array<u8, 8> account_header{'F', 'P', 'A', 'C', 0x21, 0x10, 0x10, 0x20};
+    constexpr Result no_active_account{0xc8a0c4ee};
+    std::array<u8, 0x11> config{};
+    FileUtil::IOFile config_file(root + "/config", "rb");
+    u8 account_id = 1;
+    if (config_file.IsOpen() &&
+        config_file.ReadBytes(config.data(), config.size()) == config.size() &&
+        std::memcmp(config.data(), config_header.data(), config_header.size()) == 0) {
+        account_id = config[0x10];
+    } else {
+        LOG_WARNING(Service_FRD,
+                    "Missing or invalid FRD account configuration; selecting account 1");
+    }
+
+    if (account_id == 0) {
+        LOG_WARNING(Service_FRD, "FRD account configuration has no active account");
+        return no_active_account;
+    }
+
+    std::array<u8, 0x58> account{};
+    FileUtil::IOFile account_file(root + "/" + std::to_string(account_id) + "/account", "rb");
+    if (!account_file.IsOpen() ||
+        account_file.ReadBytes(account.data(), account.size()) != account.size() ||
+        std::memcmp(account.data(), account_header.data(), account_header.size()) != 0) {
+        LOG_WARNING(Service_FRD,
+                    "Missing or invalid FRD account {}; account creation is not supported",
+                    account_id);
+        return no_active_account;
+    }
+
+    u32_le principal_id{};
+    u64_le friend_code{};
+    std::memcpy(&principal_id, account.data() + 0x14, sizeof(principal_id));
+    std::memcpy(&friend_code, account.data() + 0x18, sizeof(friend_code));
+    return LoadedAccount{account_id, {principal_id, 0, friend_code}};
+}
+
+static ResultVal<LoadedAccount> ReadActiveAccount() {
+    const auto root = FileSys::GetSystemSaveDataPath(
+        FileSys::GetSystemSaveDataContainerPath(FileUtil::GetUserPath(FileUtil::UserPath::NANDDir)),
+        FileSys::ConstructSystemSaveDataBinaryPath(0, 0x00010032));
+    // Unlike the native service's in-memory state, this read-only implementation
+    // rereads the account on each request so external selection remains visible.
+    return ReadSavedAccount(root);
+}
 
 Module::Interface::Interface(std::shared_ptr<Module> frd, const char* name, u32 max_session)
     : ServiceFramework(name, max_session), frd(std::move(frd)) {}
@@ -91,57 +140,31 @@ void Module::Interface::GetFriendAttributeFlags(Kernel::HLERequestContext& ctx) 
 
 void Module::Interface::GetMyFriendKey(Kernel::HLERequestContext& ctx) {
     IPC::RequestParser rp(ctx);
+    const auto account = ReadActiveAccount();
+    if (!account) {
+        IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
+        rb.Push(account.Code());
+        return;
+    }
+
     IPC::RequestBuilder rb = rp.MakeBuilder(5, 0);
     rb.Push(ResultSuccess);
-    rb.PushRaw(frd->my_friend_key);
-
-    LOG_WARNING(Service_FRD, "(STUBBED) called");
+    rb.PushRaw(account->key);
 }
 
 void Module::Interface::GetMyLocalAccountId(Kernel::HLERequestContext& ctx) {
     IPC::RequestParser rp(ctx);
-    const auto root = FileSys::GetSystemSaveDataPath(
-        FileSys::GetSystemSaveDataContainerPath(FileUtil::GetUserPath(FileUtil::UserPath::NANDDir)),
-        FileSys::ConstructSystemSaveDataBinaryPath(0, 0x00010032));
-
-    // Hardware saves store the active account ID at offset 0x10. Read on each
-    // request so external account selection is reflected without a restart.
-    constexpr std::array<u8, 8> config_header{'F', 'P', 'C', 'F', 0x21, 0x10, 0x10, 0x20};
-    constexpr std::array<u8, 8> account_header{'F', 'P', 'A', 'C', 0x21, 0x10, 0x10, 0x20};
-    std::array<u8, 0x11> config{};
-    FileUtil::IOFile config_file(root + "config", "rb");
-    const auto fail = [&rp]() {
+    const auto account = ReadActiveAccount();
+    if (!account) {
         IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
-        rb.Push(Result(ErrorDescription::NotInitialized, ErrorModule::Friends,
-                       ErrorSummary::InvalidState, ErrorLevel::Permanent));
-    };
-    if (!config_file.IsOpen() ||
-        config_file.ReadBytes(config.data(), config.size()) != config.size() ||
-        std::memcmp(config.data(), config_header.data(), config_header.size()) != 0 ||
-        config[0x10] == 0) {
-        LOG_WARNING(Service_FRD, "Missing or invalid FRD account configuration");
-        fail();
-        return;
-    }
-
-    const u8 account_id = config[0x10];
-    // Only inspect the header and ID; authentication data is not needed.
-    std::array<u8, 0x14> account{};
-    FileUtil::IOFile account_file(root + std::to_string(account_id) + "/account", "rb");
-    if (!account_file.IsOpen() ||
-        account_file.ReadBytes(account.data(), account.size()) != account.size() ||
-        std::memcmp(account.data(), account_header.data(), account_header.size()) != 0 ||
-        account[0x10] != account_id || account[0x11] != 0 || account[0x12] != 0 ||
-        account[0x13] != 0) {
-        LOG_WARNING(Service_FRD, "Missing or invalid active FRD account {}", account_id);
-        fail();
+        rb.Push(account.Code());
         return;
     }
 
     IPC::RequestBuilder rb = rp.MakeBuilder(2, 0);
     rb.Push(ResultSuccess);
-    rb.Push<u8>(account_id);
-    LOG_DEBUG(Service_FRD, "Active local account ID: {}", account_id);
+    rb.Push<u8>(account->id);
+    LOG_DEBUG(Service_FRD, "Active local account ID: {}", account->id);
 }
 
 void Module::Interface::GetMyScreenName(Kernel::HLERequestContext& ctx) {
