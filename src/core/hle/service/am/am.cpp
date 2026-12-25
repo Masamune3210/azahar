@@ -3844,6 +3844,30 @@ void Module::Interface::CheckContentRights(Kernel::HLERequestContext& ctx) {
     LOG_DEBUG(Service_AM, "tid={:016x}, content_index={}", tid, content_index);
 }
 
+void Module::Interface::GetTicketLimitInfos(Kernel::HLERequestContext& ctx) {
+    IPC::RequestParser rp(ctx);
+    const u32 count = rp.Pop<u32>();
+    auto& title_ids = rp.PopMappedBuffer();
+    auto& limit_infos = rp.PopMappedBuffer();
+
+    constexpr std::size_t record_size = 16;
+    if (count > title_ids.GetSize() / sizeof(u64) || count > limit_infos.GetSize() / record_size) {
+        throw Kernel::MalformedRequest("GetTicketLimitInfos buffers are too small");
+    }
+
+    LOG_WARNING(Service_AM, "(STUBBED) count={}", count);
+    constexpr std::array<u8, record_size> empty_info{};
+    for (u32 i = 0; i < count; ++i) {
+        limit_infos.Write(empty_info.data(), static_cast<std::size_t>(i) * record_size,
+                          record_size);
+    }
+
+    IPC::RequestBuilder rb = rp.MakeBuilder(1, 4);
+    rb.Push(ResultSuccess);
+    rb.PushMappedBuffer(title_ids);
+    rb.PushMappedBuffer(limit_infos);
+}
+
 void Module::Interface::CheckContentRightsIgnorePlatform(Kernel::HLERequestContext& ctx) {
     IPC::RequestParser rp(ctx);
     u64 tid = rp.Pop<u64>();

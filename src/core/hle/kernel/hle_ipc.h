@@ -216,6 +216,10 @@ public:
         return cmd_buf.data();
     }
 
+    KernelSystem& Kernel() const {
+        return kernel;
+    }
+
     /// Returns the command header from the IPC command buffer.
     IPC::Header CommandHeader() const {
         return {cmd_buf[0]};

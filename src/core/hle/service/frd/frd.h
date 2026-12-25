@@ -5,7 +5,9 @@
 #pragma once
 
 #include <memory>
+#include <string>
 #include "common/common_types.h"
+#include "core/hle/result.h"
 #include "core/hle/service/service.h"
 
 namespace Core {
@@ -32,6 +34,15 @@ private:
     }
     friend class boost::serialization::access;
 };
+static_assert(sizeof(FriendKey) == 0x10);
+
+struct LoadedAccount {
+    u8 id;
+    FriendKey key;
+};
+
+// Reads existing FRD savedata without creating or changing any files.
+ResultVal<LoadedAccount> ReadSavedAccount(const std::string& root);
 
 struct MyPresence {
     u8 unknown[0x12C];

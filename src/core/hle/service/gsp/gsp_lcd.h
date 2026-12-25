@@ -14,6 +14,7 @@ public:
     ~GSP_LCD() = default;
 
 private:
+    void SetLedForceOff(Kernel::HLERequestContext& ctx);
     void GetVendor(Kernel::HLERequestContext& ctx);
 
     SERVICE_SERIALIZATION_SIMPLE
