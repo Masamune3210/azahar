@@ -205,6 +205,27 @@ void Module::Interface::GetConnectingLocation(Kernel::HLERequestContext& ctx) {
     LOG_WARNING(Service_AC, "(STUBBED) called");
 }
 
+void Module::Interface::SetFromApplication(Kernel::HLERequestContext& ctx) {
+    IPC::RequestParser rp(ctx);
+    const u8 value = rp.Pop<u8>();
+    auto config = rp.PopStaticBuffer();
+    if (config.size() != sizeof(ACConfig)) {
+        throw Kernel::MalformedRequest("SetFromApplication requires a 0x200-byte ACConfig");
+    }
+
+    Result result = ResultSuccess;
+    if (value < 7) {
+        config[7] = value;
+    } else {
+        LOG_WARNING(Service_AC, "Invalid application type {}", value);
+        result = Result(0xE0409FFF);
+    }
+
+    IPC::RequestBuilder rb = rp.MakeBuilder(1, 2);
+    rb.Push(result);
+    rb.PushStaticBuffer(std::move(config), 0);
+}
+
 void Module::Interface::SetRequestEulaVersion(Kernel::HLERequestContext& ctx) {
     IPC::RequestParser rp(ctx);
 

@@ -6,6 +6,7 @@ add_executable(tests
     core/core_timing.cpp
     core/file_sys/path_parser.cpp
     core/hle/kernel/hle_ipc.cpp
+    core/hle/service/ac_from_application.cpp
     core/hle/service/am_ticket_limits.cpp
     core/hle/service/am_twl_resource.cpp
     core/hle/service/frd_account.cpp
