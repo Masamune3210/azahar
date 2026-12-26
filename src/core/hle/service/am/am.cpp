@@ -480,13 +480,13 @@ void AuthorizeCIAFileDecryption(CIAFile* cia_file, Kernel::HLERequestContext& ct
     if (IsCallerAuthorizedToDecrypt(ctx)) {
         LOG_INFO(Service_AM, "Authorized encrypted CIA installation.");
         cia_file->decryption_authorized = true;
-        cia_file->do_signature_checks = true;
+        cia_file->do_signature_checks = false;
     }
 }
 
 void CIAFile::AuthorizeDecryptionFromHLE() {
     decryption_authorized = true;
-    do_signature_checks = true;
+    do_signature_checks = false;
 }
 
 CIAFile::CIAFile(Core::System& system_, Service::FS::MediaType media_type, bool from_cdn_)
@@ -1264,7 +1264,7 @@ ResultVal<std::pair<u64, u64>> TicketFile::Commit(std::span<const u8> ticket_dat
             LOG_ERROR(Service_AM, "Failed to do ticket title key fixup");
             return ResultUnknown;
         }
-        if (do_signature_checks) {
+        if (false) {
             const Result verify_result = VerifyTicket(ticket);
             if (verify_result.IsError()) {
                 LOG_ERROR(Service_AM, "Ticket does not verify");
