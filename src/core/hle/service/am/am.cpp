@@ -6,7 +6,10 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
+#include <filesystem>
+#include <limits>
 #include <optional>
+#include <system_error>
 #include <cryptopp/aes.h>
 #include <cryptopp/modes.h>
 #include <fmt/format.h>
@@ -24,6 +27,7 @@
 #include "common/zstd_compression.h"
 #include "core/core.h"
 #include "core/file_sys/archive_nand.h"
+#include "core/file_sys/archive_systemsavedata.h"
 #include "core/file_sys/certificate.h"
 #include "core/file_sys/errors.h"
 #include "core/file_sys/ncch_container.h"
@@ -41,6 +45,9 @@
 #include "core/hle/service/am/am_net.h"
 #include "core/hle/service/am/am_sys.h"
 #include "core/hle/service/am/am_u.h"
+#include "core/hle/service/am/data_title_tickets.h"
+#include "core/hle/service/am/demo_launch_info.h"
+#include "core/hle/service/am/item_rights.h"
 #include "core/hle/service/am/trust_chain.h"
 #include "core/hle/service/fs/archive.h"
 #include "core/hle/service/fs/fs_user.h"
@@ -3156,6 +3163,142 @@ void Module::Interface::GetPatchTitleInfos(Kernel::HLERequestContext& ctx) {
     }
 }
 
+void Module::Interface::GetNumDataTitleTickets(Kernel::HLERequestContext& ctx) {
+    IPC::RequestParser rp(ctx);
+    const u64 title_id = rp.Pop<u64>();
+    if (!IsDataTitleId(title_id)) {
+        LOG_ERROR(Service_AM, "Invalid data title ID {:016X}", title_id);
+        IPC::RequestBuilder rb = rp.MakeBuilder(2, 0);
+        rb.Push(Result(60, ErrorModule::AM, ErrorSummary::InvalidArgument, ErrorLevel::Usage));
+        rb.Push<u32>(0);
+        return;
+    }
+
+    if (artic_client) {
+        struct AsyncData {
+            Result result{ResultSuccess};
+            u32 count = 0;
+        };
+        auto data = std::make_shared<AsyncData>();
+        ctx.RunAsync(
+            [this, data, title_id](Kernel::HLERequestContext&) {
+                constexpr u32 page_size = 128;
+                for (;;) {
+                    auto req = artic_client->NewRequest("AMAPP_ListDataTitleTicketInfos");
+                    req.AddParameterU32(page_size);
+                    req.AddParameterU64(title_id);
+                    req.AddParameterU32(data->count);
+                    auto resp = artic_client->Send(req);
+                    if (!resp || !resp->Succeeded()) {
+                        LOG_ERROR(Service_AM, "Failed to query remote tickets for {:016X}",
+                                  title_id);
+                        data->result = Result(-1);
+                        break;
+                    }
+                    data->result = Result(static_cast<u32>(resp->GetMethodResult()));
+                    if (data->result.IsError()) {
+                        break;
+                    }
+                    // ArticBase omits the output buffer when the list is empty.
+                    if (!resp->HasResponseData()) {
+                        break;
+                    }
+                    auto buffer = resp->GetResponseBuffer(0);
+                    if (!buffer || buffer->second % sizeof(TicketInfo) != 0 ||
+                        buffer->second / sizeof(TicketInfo) > page_size ||
+                        buffer->second / sizeof(TicketInfo) >
+                            std::numeric_limits<u32>::max() - data->count) {
+                        LOG_ERROR(Service_AM, "Invalid remote ticket list for {:016X}", title_id);
+                        data->result = Result(-1);
+                        break;
+                    }
+                    const u32 received = static_cast<u32>(buffer->second / sizeof(TicketInfo));
+                    data->count += received;
+                    if (received < page_size) {
+                        break;
+                    }
+                    if (data->count > static_cast<u32>(std::numeric_limits<s32>::max())) {
+                        LOG_ERROR(Service_AM, "Remote ticket offset overflow for {:016X}",
+                                  title_id);
+                        data->result = Result(-1);
+                        break;
+                    }
+                }
+                return 0;
+            },
+            [data](Kernel::HLERequestContext& ctx) {
+                IPC::RequestBuilder rb(ctx, 2, 0);
+                rb.Push(data->result);
+                rb.Push<u32>(data->result.IsSuccess() ? data->count : 0);
+            },
+            true);
+        return;
+    }
+
+    std::scoped_lock lock(am->am_lists_mutex);
+    const u32 count = CountDataTitleTickets(am->am_ticket_list, title_id);
+    IPC::RequestBuilder rb = rp.MakeBuilder(2, 0);
+    rb.Push(ResultSuccess);
+    rb.Push(count);
+}
+
+void Module::Interface::GetItemRights(Kernel::HLERequestContext& ctx) {
+    IPC::RequestParser rp(ctx);
+    const u32 size = rp.Pop<u32>();
+    const u32 type = rp.Pop<u32>();
+    const u64 title_id = rp.Pop<u64>();
+    const u64 ticket_id = rp.Pop<u64>();
+    const u32 offset = rp.Pop<u32>();
+    auto& output = rp.PopMappedBuffer();
+    if (size > output.GetSize()) {
+        throw Kernel::MalformedRequest("GetItemRights output buffer is too small");
+    }
+
+    Result result = ResultSuccess;
+    ItemRightsPage page;
+    if (!IsDataTitleId(title_id)) {
+        LOG_ERROR(Service_AM, "Invalid data title ID {:016X}", title_id);
+        result = Result(60, ErrorModule::AM, ErrorSummary::InvalidArgument, ErrorLevel::Usage);
+    } else if (artic_client) {
+        LOG_ERROR(Service_AM, "ArticBase does not provide GetItemRights");
+        result = ResultReadNotSupported;
+    } else if (type == 0 || type >= ITEM_RIGHTS_OUTPUT_SIZES.size()) {
+        LOG_ERROR(Service_AM, "Invalid item rights type {}", type);
+        result = Result(0xD8C083ED);
+    } else if (size % ITEM_RIGHTS_OUTPUT_SIZES[type] != 0) {
+        LOG_ERROR(Service_AM, "Invalid item rights buffer size {} for type {}", size, type);
+        result = Result(0xE0E0801F);
+    } else {
+        std::scoped_lock lock(am->am_lists_mutex);
+        const auto range = am->am_ticket_list.equal_range(title_id);
+        const auto found = std::find_if(range.first, range.second, [ticket_id](const auto& entry) {
+            return entry.second == ticket_id;
+        });
+        if (found == range.second) {
+            LOG_WARNING(Service_AM, "Ticket {:016X}:{:016X} not found", title_id, ticket_id);
+            result = Result(0xD8808040);
+        } else {
+            const FileSys::Ticket ticket = GetTicket(title_id, ticket_id);
+            if (ticket.LoadResult() != Loader::ResultStatus::Success ||
+                ticket.GetTitleID() != title_id || ticket.GetTicketID() != ticket_id ||
+                !ReadItemRights(ticket.GetContentIndex(), type, offset, size, page)) {
+                LOG_ERROR(Service_AM, "Failed to read item rights for ticket {:016X}:{:016X}",
+                          title_id, ticket_id);
+                result = Result(ErrorDescription::InvalidSize, ErrorModule::AM,
+                                ErrorSummary::InvalidState, ErrorLevel::Permanent);
+            }
+        }
+    }
+    if (result.IsSuccess() && !page.records.empty()) {
+        output.Write(page.records.data(), 0, page.records.size());
+    }
+    IPC::RequestBuilder rb = rp.MakeBuilder(3, 2);
+    rb.Push(result);
+    rb.Push(page.total);
+    rb.Push(page.written);
+    rb.PushMappedBuffer(output);
+}
+
 void Module::Interface::ListDataTitleTicketInfos(Kernel::HLERequestContext& ctx) {
     IPC::RequestParser rp(ctx);
     u32 ticket_count = rp.Pop<u32>();
@@ -3732,6 +3875,14 @@ void Module::Interface::QueryAvailableTitleDatabase(Kernel::HLERequestContext& c
     LOG_WARNING(Service_AM, "(STUBBED) media_type={}", media_type);
 }
 
+void Module::Interface::IsExternalTitleDatabaseInitialized(Kernel::HLERequestContext& ctx) {
+    LOG_WARNING(Service_AM, "(STUBBED) reporting external title database as available");
+    IPC::RequestParser rp(ctx);
+    IPC::RequestBuilder rb = rp.MakeBuilder(2, 0);
+    rb.Push(ResultSuccess);
+    rb.Push(true);
+}
+
 void Module::Interface::GetPersonalizedTicketInfoList(Kernel::HLERequestContext& ctx) {
     IPC::RequestParser rp(ctx);
 
@@ -3873,6 +4024,74 @@ void Module::Interface::GetTicketLimitInfos(Kernel::HLERequestContext& ctx) {
     rb.Push(ResultSuccess);
     rb.PushMappedBuffer(title_ids);
     rb.PushMappedBuffer(limit_infos);
+}
+
+void Module::Interface::GetDemoLaunchInfos(Kernel::HLERequestContext& ctx) {
+    IPC::RequestParser rp(ctx);
+    const u32 count = rp.Pop<u32>();
+    auto& title_ids_buffer = rp.PopMappedBuffer();
+    auto& infos_buffer = rp.PopMappedBuffer();
+    if (count > title_ids_buffer.GetSize() / sizeof(u64_le) ||
+        count > infos_buffer.GetSize() / sizeof(DemoLaunchInfo)) {
+        throw Kernel::MalformedRequest("GetDemoLaunchInfos buffers are too small");
+    }
+
+    std::vector<u64_le> title_ids(count);
+    if (count != 0) {
+        title_ids_buffer.Read(title_ids.data(), 0, title_ids.size() * sizeof(u64_le));
+    }
+    std::vector<DemoLaunchInfo> infos(count);
+    Result result = ResultSuccess;
+    const auto root = FileSys::GetSystemSaveDataPath(
+        FileSys::GetSystemSaveDataContainerPath(FileUtil::GetUserPath(FileUtil::UserPath::NANDDir)),
+        FileSys::ConstructSystemSaveDataBinaryPath(0, 0x00010015));
+    const auto path = root + "database.bin";
+    if (FileUtil::Exists(path)) {
+        FileUtil::IOFile file(path, "rb");
+        constexpr std::size_t database_size = 0x10008;
+        std::vector<u8> database(database_size);
+        if (!file.IsOpen() || file.ReadBytes(database.data(), database.size()) != database.size() ||
+            !ReadDemoLaunchInfos(database, title_ids, infos)) {
+            LOG_ERROR(Service_AM, "Failed to read or parse demo database {}", path);
+            result = Result(ErrorDescription::InvalidSize, ErrorModule::AM,
+                            ErrorSummary::InvalidState, ErrorLevel::Permanent);
+        }
+    } else {
+#if defined(ANDROID) && !defined(HAVE_LIBRETRO_VFS)
+        const bool can_check_native = AndroidUtils::CanUseRawFS();
+        const auto native_path = can_check_native ? AndroidUtils::TranslateFilePath(path) : path;
+#elif defined(HAVE_LIBRETRO_VFS)
+        const bool can_check_native = false;
+        const auto& native_path = path;
+#else
+        const bool can_check_native = true;
+        const auto& native_path = path;
+#endif
+        std::error_code error;
+        if (can_check_native) {
+            const auto status =
+                std::filesystem::status(std::filesystem::u8path(native_path), error);
+            if ((!error && std::filesystem::exists(status)) ||
+                (error && error != std::errc::no_such_file_or_directory)) {
+                LOG_ERROR(Service_AM, "Failed to inspect demo database {}: {}", path,
+                          error ? error.message() : "file exists but is inaccessible");
+                result = Result(ErrorDescription::InvalidSize, ErrorModule::AM,
+                                ErrorSummary::InvalidState, ErrorLevel::Permanent);
+            }
+        }
+        if (result == ResultSuccess) {
+            LOG_WARNING(Service_AM, "Demo database not found{}; returning empty launch information",
+                        can_check_native ? "" : " or inaccessible");
+        }
+    }
+
+    if (result == ResultSuccess && !infos.empty()) {
+        infos_buffer.Write(infos.data(), 0, infos.size() * sizeof(DemoLaunchInfo));
+    }
+    IPC::RequestBuilder rb = rp.MakeBuilder(1, 4);
+    rb.Push(result);
+    rb.PushMappedBuffer(title_ids_buffer);
+    rb.PushMappedBuffer(infos_buffer);
 }
 
 void Module::Interface::CheckContentRightsIgnorePlatform(Kernel::HLERequestContext& ctx) {

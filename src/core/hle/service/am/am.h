@@ -734,6 +734,12 @@ public:
          */
         void GetPatchTitleInfos(Kernel::HLERequestContext& ctx);
 
+        /// Counts tickets for a DLC or license title ID.
+        void GetNumDataTitleTickets(Kernel::HLERequestContext& ctx);
+
+        /// Reads an item-rights record page from a DLC or license ticket.
+        void GetItemRights(Kernel::HLERequestContext& ctx);
+
         /**
          * AM::ListDataTitleTicketInfos service function
          *  Inputs:
@@ -859,6 +865,9 @@ public:
          */
         void QueryAvailableTitleDatabase(Kernel::HLERequestContext& ctx);
 
+        /// Returns stubbed external title database availability, consistent with the query above.
+        void IsExternalTitleDatabaseInitialized(Kernel::HLERequestContext& ctx);
+
         /// Returns stubbed TWL partition and title capacity/free-space values in bytes.
         void GetTwlArchiveResourceInfo(Kernel::HLERequestContext& ctx);
 
@@ -911,6 +920,11 @@ public:
 
         /// Returns stubbed, empty ticket limit records for the requested titles.
         void GetTicketLimitInfos(Kernel::HLERequestContext& ctx);
+
+        /// Reads demo launch records from AM system save data without tracking demo launches.
+        /// Missing databases, and unavailable databases on virtual filesystems, are treated as
+        /// empty.
+        void GetDemoLaunchInfos(Kernel::HLERequestContext& ctx);
 
         /**
          * AM::CheckContentRightsIgnorePlatform service function

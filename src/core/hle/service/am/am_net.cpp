@@ -48,7 +48,7 @@ AM_NET::AM_NET(std::shared_ptr<Module> am) : Module::Interface(std::move(am), "a
         {0x0024, &AM_NET::GetImportTitleContextListFiltered, "GetImportTitleContextListFiltered"},
         {0x0025, &AM_NET::CheckContentRights, "CheckContentRights"},
         {0x0026, &AM_NET::GetTicketLimitInfos, "GetTicketLimitInfos"},
-        {0x0027, nullptr, "GetDemoLaunchInfos"},
+        {0x0027, &AM_NET::GetDemoLaunchInfos, "GetDemoLaunchInfos"},
         {0x0028, nullptr, "ReadTwlBackupInfoEx"},
         {0x0029, nullptr, "DeleteUserProgramsAtomically"},
         {0x002A, nullptr, "GetNumExistingContentInfosSystem"},
