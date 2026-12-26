@@ -7,6 +7,9 @@ add_executable(tests
     core/file_sys/path_parser.cpp
     core/hle/kernel/hle_ipc.cpp
     core/hle/service/ac_from_application.cpp
+    core/hle/service/am_data_title_tickets.cpp
+    core/hle/service/am_demo_launch.cpp
+    core/hle/service/am_external_database.cpp
     core/hle/service/am_ticket_limits.cpp
     core/hle/service/am_twl_resource.cpp
     core/hle/service/frd_account.cpp

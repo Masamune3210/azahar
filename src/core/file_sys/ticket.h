@@ -91,6 +91,10 @@ public:
 
     std::vector<u8> GetSignedData() const;
 
+    const std::vector<u8>& GetContentIndex() const {
+        return content_index.GetRaw();
+    }
+
     bool HasRights(u16 index) {
         return content_index.HasRights(index);
     }

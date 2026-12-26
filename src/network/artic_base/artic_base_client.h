@@ -290,6 +290,10 @@ public:
             return methodResult;
         }
 
+        bool HasResponseData() const {
+            return resp_data_size != 0;
+        }
+
         std::optional<std::pair<void*, size_t>> GetResponseBuffer(u32 buffer_id) const;
 
         std::optional<s32> GetResponseS32(u32 buffer_id) const {
