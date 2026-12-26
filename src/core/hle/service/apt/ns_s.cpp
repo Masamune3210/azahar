@@ -3,6 +3,9 @@
 // Refer to the misc/licenses/gplv2.txt file included.
 
 #include "common/archives.h"
+#include "common/logging/log.h"
+#include "core/hle/ipc_helpers.h"
+#include "core/hle/kernel/process.h"
 #include "core/hle/service/apt/ns_s.h"
 
 namespace Service::NS {
@@ -29,6 +32,28 @@ NS_S::NS_S(std::shared_ptr<Service::APT::Module> apt)
         // clang-format on
     };
     RegisterHandlers(functions);
+}
+
+void NS_S::HandleSyncRequest(Kernel::HLERequestContext& ctx) {
+    if (ctx.GetTranslationError().empty() &&
+        ctx.CommandBuffer()[0] == IPC::MakeHeader(0x0002, 3, 0) && ctx.CommandBuffer()[3] == 0) {
+        const u64 title_id = static_cast<u64>(ctx.CommandBuffer()[1]) |
+                             (static_cast<u64>(ctx.CommandBuffer()[2]) << 32);
+        for (const auto& process : ctx.Kernel().GetProcessList()) {
+            if (title_id != 0 && process->status == Kernel::ProcessStatus::Running &&
+                process->codeset && process->codeset->program_id == title_id) {
+                LOG_DEBUG(Service_NS, "Title {:#018x} is already running with PID {}", title_id,
+                          process->process_id);
+                IPC::RequestBuilder rb(ctx, 0x0002, 2, 0);
+                rb.Push(ResultSuccess);
+                rb.Push(process->process_id);
+                return;
+            }
+        }
+    }
+
+    // Preserve the existing unimplemented-command behavior until PM can launch missing titles.
+    Service::APT::Module::NSInterface::HandleSyncRequest(ctx);
 }
 
 } // namespace Service::NS

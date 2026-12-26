@@ -15,6 +15,8 @@ class NS_S final : public Service::APT::Module::NSInterface {
 public:
     explicit NS_S(std::shared_ptr<Service::APT::Module> apt);
 
+    void HandleSyncRequest(Kernel::HLERequestContext& ctx) override;
+
 private:
     SERVICE_SERIALIZATION(NS_S, apt, Service::APT::Module)
 };

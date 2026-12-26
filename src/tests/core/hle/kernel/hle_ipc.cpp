@@ -2,6 +2,8 @@
 // Licensed under GPLv2 or any later version
 // Refer to the misc/licenses/gplv2.txt file included.
 
+#include <algorithm>
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 #include "core/core.h"
 #include "core/core_timing.h"
@@ -12,6 +14,8 @@
 #include "core/hle/kernel/hle_ipc.h"
 #include "core/hle/kernel/process.h"
 #include "core/hle/kernel/server_session.h"
+#include "core/hle/service/apt/ns_s.h"
+#include "core/hle/service/service.h"
 
 namespace Kernel {
 
@@ -396,6 +400,106 @@ TEST_CASE("HLERequestContext::WriteToOutgoingCommandBuffer", "[core][kernel]") {
         REQUIRE(process->vm_manager.UnmapRange(
                     target_address, static_cast<u32>(output_buffer.GetSize())) == ResultSuccess);
     }
+}
+
+TEST_CASE("HLE module processes have kernel-visible identities", "[core][kernel][hle]") {
+    Core::Timing timing(1, 100);
+    Core::System system;
+    Memory::MemorySystem memory{system};
+    KernelSystem kernel(memory, timing, [] {}, MemoryMode::NewProd, 1);
+    constexpr u64 hid_title_id = 0x0004013000001D02ULL;
+
+    const auto hid = kernel.CreateHLEModuleProcess("HID", hid_title_id);
+    const auto dsp = kernel.CreateHLEModuleProcess("DSP", 0x0004013000001A02ULL);
+    const auto guest = kernel.CreateProcess(kernel.CreateCodeSet("guest", 1));
+
+    REQUIRE(hid->process_id != dsp->process_id);
+    REQUIRE(hid->process_id != guest->process_id);
+    REQUIRE(kernel.GetProcessById(hid->process_id) == hid);
+    CHECK(hid->codeset->program_id == hid_title_id);
+    CHECK(hid->GetName() == "HID");
+    CHECK(hid->resource_limit != nullptr);
+    CHECK(hid->status == ProcessStatus::Running);
+    CHECK(hid->is_hle_module);
+    CHECK(hid->vm_manager.page_table == nullptr);
+    CHECK_FALSE(guest->is_hle_module);
+    CHECK(guest->vm_manager.page_table != nullptr);
+    CHECK(hid->ShouldWait(nullptr));
+}
+
+TEST_CASE("HLE module process identities are restored without duplicates", "[core][kernel][hle]") {
+    Core::Timing timing(1, 100);
+    Core::System system;
+    Memory::MemorySystem memory{system};
+    KernelSystem kernel(memory, timing, [] {}, MemoryMode::NewProd, 1);
+    constexpr u64 hid_title_id = 0x0004013000001D02ULL;
+    constexpr u64 dsp_title_id = 0x0004013000001A02ULL;
+    constexpr u64 cdc_title_id = 0x0004013000001802ULL;
+    const auto hid = kernel.CreateHLEModuleProcess("HID", hid_title_id);
+    const auto dsp = kernel.CreateProcess(kernel.CreateCodeSet("DSP", dsp_title_id));
+    dsp->status = ProcessStatus::Running;
+    const std::vector<u64> lle_modules{dsp_title_id};
+
+    Service::RestoreHLEModuleProcesses(kernel, lle_modules);
+    const auto count_title = [&](u64 title_id) {
+        const auto processes = kernel.GetProcessList();
+        return std::count_if(processes.begin(), processes.end(), [&](const auto& process) {
+            return process->codeset->program_id == title_id;
+        });
+    };
+    CHECK(count_title(hid_title_id) == 1);
+    CHECK(count_title(dsp_title_id) == 1);
+    CHECK(count_title(cdc_title_id) == 1);
+    CHECK(kernel.GetProcessById(hid->process_id) == hid);
+    CHECK(kernel.GetProcessById(dsp->process_id) == dsp);
+    const auto process_count = kernel.GetProcessList().size();
+    Service::RestoreHLEModuleProcesses(kernel, lle_modules);
+    CHECK(kernel.GetProcessList().size() == process_count);
+    for (const auto& module : Service::service_module_map) {
+        if (module.init_function) {
+            CHECK(count_title(module.title_id) == 1);
+        }
+    }
+}
+
+TEST_CASE("NS LaunchTitle returns running process identities", "[core][kernel][ns]") {
+    Core::Timing timing(1, 100);
+    Core::System system;
+    Memory::MemorySystem memory{system};
+    KernelSystem kernel(memory, timing, [] {}, MemoryMode::NewProd, 1);
+    constexpr u64 hid_title_id = 0x0004013000001D02ULL;
+    constexpr u64 guest_title_id = 0x0004013000001A02ULL;
+    constexpr u64 cdc_title_id = 0x0004013000001802ULL;
+    const auto caller = kernel.CreateProcess(kernel.CreateCodeSet("caller", 1));
+    const auto hid = kernel.CreateHLEModuleProcess("HID", hid_title_id);
+    const auto cdc = kernel.CreateHLEModuleProcess("CDC", cdc_title_id);
+    const auto guest = kernel.CreateProcess(kernel.CreateCodeSet("DSP", guest_title_id));
+    guest->status = ProcessStatus::Running;
+    Service::NS::NS_S service(nullptr);
+
+    const auto check_request = [&](u64 title_id, u32 flags, u32 expected_words, u32 expected_pid) {
+        auto [server, client] = kernel.CreateSessionPair();
+        HLERequestContext ctx(kernel, std::move(server), nullptr);
+        const u32_le request[]{IPC::MakeHeader(2, 3, 0), static_cast<u32>(title_id),
+                               static_cast<u32>(title_id >> 32), flags};
+        REQUIRE(ctx.PopulateFromIncomingCommandBuffer(request, caller) == ResultSuccess);
+        service.HandleSyncRequest(ctx);
+        std::array<u32_le, IPC::COMMAND_BUFFER_LENGTH> response{};
+        REQUIRE(ctx.WriteToOutgoingCommandBuffer(response.data(), *caller) == ResultSuccess);
+        CHECK(response[0] == IPC::MakeHeader(2, expected_words, 0));
+        CHECK(response[1] == ResultSuccess.raw);
+        if (expected_words == 2) {
+            CHECK(response[2] == expected_pid);
+        }
+    };
+
+    check_request(hid_title_id, 0, 2, hid->process_id);
+    check_request(guest_title_id, 0, 2, guest->process_id);
+    check_request(cdc_title_id, 0, 2, cdc->process_id);
+    check_request(0x0004013000001B02ULL, 0, 1, 0);
+    check_request(hid_title_id, 1, 1, 0);
+    guest->status = ProcessStatus::Exited;
+    check_request(guest_title_id, 0, 1, 0);
 }
 
 } // namespace Kernel
