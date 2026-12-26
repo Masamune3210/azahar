@@ -12,6 +12,7 @@
 #include "core/hle/applets/mii_selector.h"
 #include "core/hle/applets/mint.h"
 #include "core/hle/applets/swkbd.h"
+#include "core/hle/kernel/config_mem.h"
 #include "core/hle/service/am/am.h"
 #include "core/hle/service/apt/applet_manager.h"
 #include "core/hle/service/apt/errors.h"
@@ -1711,6 +1712,9 @@ Result AppletManager::PrepareToStartNewestHomeMenu() {
                 ErrorLevel::Status};
     }
 
+    const auto& config_mem = system.Kernel().GetConfigMemHandler().GetConfigMem();
+    const bool sys_core_matches = config_mem.sys_core_ver == config_mem.firm_sys_core_ver;
+
     bool is_standard;
     if (Settings::values.is_new_3ds) {
         // Memory layout is standard if it is not NewDev1 (178MB)
@@ -1720,7 +1724,7 @@ Result AppletManager::PrepareToStartNewestHomeMenu() {
         is_standard = system.Kernel().GetMemoryMode() == Kernel::MemoryMode::Prod;
     }
 
-    if (is_standard) {
+    if (sys_core_matches && is_standard) {
         return Result{ErrorDescription::AlreadyExists, ErrorModule::Applet,
                       ErrorSummary::InvalidState, ErrorLevel::Status};
     }
