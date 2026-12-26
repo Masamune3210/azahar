@@ -42,7 +42,11 @@ Loader::ResultStatus Ticket::DoTitlekeyFixup() {
 
     auto agreement = ct_cert.ECDHAgree(ticket_ecc_public);
     if (agreement.empty()) {
-        LOG_ERROR(HW_AES, "Failed to perform ECDH agreement");
+        const bool public_key_is_zero =
+            std::all_of(ticket_body.ecc_public_key.begin(), ticket_body.ecc_public_key.end(),
+                        [](u8 value) { return value == 0; });
+        LOG_ERROR(HW_AES, "Failed to perform ECDH agreement (ticket public key all zero: {})",
+                  public_key_is_zero);
         return Loader::ResultStatus::Error;
     }
 

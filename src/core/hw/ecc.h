@@ -64,6 +64,7 @@ std::pair<PrivateKey, PublicKey> GenerateKeyPair();
 Signature Sign(std::span<const u8> data, PrivateKey private_key);
 bool Verify(std::span<const u8> data, Signature signature, PublicKey public_key);
 
+/// Returns an empty vector if the key agreement fails.
 std::vector<u8> Agree(PrivateKey private_key, PublicKey others_public_key);
 
 const PublicKey& GetRootPublicKey();
