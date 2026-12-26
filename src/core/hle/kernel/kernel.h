@@ -208,7 +208,9 @@ public:
 
     std::shared_ptr<CodeSet> CreateCodeSet(std::string name, u64 program_id);
 
-    std::shared_ptr<Process> CreateProcess(std::shared_ptr<CodeSet> code_set);
+    std::shared_ptr<Process> CreateProcess(std::shared_ptr<CodeSet> code_set,
+                                           bool is_hle_module = false);
+    std::shared_ptr<Process> CreateHLEModuleProcess(std::string name, u64 program_id);
 
     /**
      * Terminates a process, killing its threads and removing it from the process list.

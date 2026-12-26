@@ -12,6 +12,7 @@
 #include "core/hle/ipc.h"
 #include "core/hle/ipc_helpers.h"
 #include "core/hle/kernel/client_port.h"
+#include "core/hle/kernel/errors.h"
 #include "core/hle/kernel/handle_table.h"
 #include "core/hle/kernel/process.h"
 #include "core/hle/kernel/server_port.h"
@@ -79,6 +80,37 @@ private:
     SERVICE_SERIALIZATION_SIMPLE
 };
 
+class CDC final : public ServiceFramework<CDC> {
+public:
+    CDC() : ServiceFramework("cdc", 4) {}
+
+    void HandleSyncRequest(Kernel::HLERequestContext& context) override {
+        context.ReportUnimplemented();
+        LOG_WARNING(Service, "Unsupported CDC command {:#06x}", context.CommandID());
+        IPC::RequestBuilder rb(context, context.CommandID(), 1, 0);
+        rb.Push(Kernel::ResultNotImplemented);
+    }
+
+private:
+    SERVICE_SERIALIZATION_SIMPLE
+};
+
+static void InstallCDCInterfaces(Core::System& system) {
+    auto service = std::make_shared<CDC>();
+    for (const char* name : {"cdc:HID", "cdc:MIC", "cdc:CSN", "cdc:DSP", "cdc:LGY", "cdc:CHK"}) {
+        std::shared_ptr<Kernel::ClientPort> existing_port;
+        const Result result = system.ServiceManager().GetServicePort(&existing_port, name);
+        if (result.IsSuccess()) {
+            continue;
+        }
+        ASSERT_MSG(result == SM::ResultServiceNotRegistered, "Failed to query CDC service {}",
+                   name);
+        std::shared_ptr<Kernel::ServerPort> port;
+        R_ASSERT(system.ServiceManager().RegisterService(&port, name, 4));
+        port->SetHleHandler(service);
+    }
+}
+
 const std::array<ServiceModuleInfo, 41> service_module_map{
     {{"FS", 0x00040130'00001102, FS::InstallInterfaces, false},
      {"PM", 0x00040130'00001202, PM::InstallInterfaces, false},
@@ -121,8 +153,8 @@ const std::array<ServiceModuleInfo, 41> service_module_map{
      {"PS", 0x00040130'00003102, PS::InstallInterfaces, false},
      {"PLGLDR", 0x00040130'00006902, PLGLDR::InstallInterfaces, false},
      {"MCU", 0x00040130'00001F02, MCU::InstallInterfaces, false},
+     {"CDC", 0x00040130'00001802, InstallCDCInterfaces, false},
      // no HLE implementation
-     {"CDC", 0x00040130'00001802, nullptr, false},
      {"GPIO", 0x00040130'00001B02, nullptr, false},
      {"I2C", 0x00040130'00001E02, nullptr, false},
      {"MP", 0x00040130'00002A02, nullptr, false},
@@ -269,6 +301,31 @@ static bool AttemptLLE(const ServiceModuleInfo& service_module, u64 loading_titl
     return true;
 }
 
+void RestoreHLEServiceInterfaces(Core::System& system, const std::vector<u64>& lle_modules) {
+    constexpr u64 cdc_title_id = 0x00040130'00001802;
+    if (std::find(lle_modules.begin(), lle_modules.end(), cdc_title_id) == lle_modules.end()) {
+        InstallCDCInterfaces(system);
+    }
+}
+
+void RestoreHLEModuleProcesses(Kernel::KernelSystem& kernel, const std::vector<u64>& lle_modules) {
+    for (const auto& module : service_module_map) {
+        if (!module.init_function || std::find(lle_modules.begin(), lle_modules.end(),
+                                               module.title_id) != lle_modules.end()) {
+            continue;
+        }
+        const auto processes = kernel.GetProcessList();
+        const bool exists =
+            std::any_of(processes.begin(), processes.end(), [&](const auto& process) {
+                return process->codeset && process->codeset->program_id == module.title_id &&
+                       process->status == Kernel::ProcessStatus::Running;
+            });
+        if (!exists) {
+            kernel.CreateHLEModuleProcess(module.name, module.title_id);
+        }
+    }
+}
+
 /// Initialize ServiceManager
 void Init(Core::System& core, u64 loading_titleid, std::vector<u64>& lle_modules, bool allow_lle) {
     SM::ServiceManager::InstallInterfaces(core);
@@ -294,6 +351,9 @@ void Init(Core::System& core, u64 loading_titleid, std::vector<u64>& lle_modules
         }
         if (!has_lle && service_module.init_function != nullptr) {
             service_module.init_function(core);
+            if (core.GetSaveStateStatus() != Core::System::SaveStateStatus::LOADING) {
+                core.Kernel().CreateHLEModuleProcess(service_module.name, service_module.title_id);
+            }
         }
         lle_module_present |= has_lle;
     }
@@ -308,4 +368,6 @@ void Init(Core::System& core, u64 loading_titleid, std::vector<u64>& lle_modules
 } // namespace Service
 
 BOOST_CLASS_EXPORT_KEY(Service::HB_LDR)
+BOOST_CLASS_EXPORT_KEY(Service::CDC)
 SERIALIZE_EXPORT_IMPL(Service::HB_LDR)
+SERIALIZE_EXPORT_IMPL(Service::CDC)

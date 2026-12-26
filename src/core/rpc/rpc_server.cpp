@@ -72,10 +72,10 @@ void RPCServer::HandleReadMemory(Packet& packet, u32 address, u32 data_size) {
         system.Memory().ReadBlock(address, packet.GetPacketData().data(), data_size);
     } else {
         auto process = system.Kernel().GetProcessById(selected_pid);
-        if (process) {
+        if (process && !process->is_hle_module) {
             system.Memory().ReadBlock(*process, address, packet.GetPacketData().data(), data_size);
         } else {
-            LOG_ERROR(RPC_Server, "Selected process does not exist.");
+            LOG_ERROR(RPC_Server, "Selected process does not exist or has no guest address space.");
             read_size = 0;
         }
     }
@@ -97,10 +97,11 @@ void RPCServer::HandleWriteMemory(Packet& packet, u32 address, std::span<const u
             system.Memory().WriteBlock(address, data.data(), data.size());
         } else {
             auto process = system.Kernel().GetProcessById(selected_pid);
-            if (process) {
+            if (process && !process->is_hle_module) {
                 system.Memory().WriteBlock(*process, address, data.data(), data.size());
             } else {
-                LOG_ERROR(RPC_Server, "Selected process does not exist.");
+                LOG_ERROR(RPC_Server,
+                          "Selected process does not exist or has no guest address space.");
             }
         }
 

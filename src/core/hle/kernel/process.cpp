@@ -46,7 +46,7 @@ void AddressMapping::serialize(Archive& ar, const unsigned int) {
 SERIALIZE_IMPL(AddressMapping)
 
 template <class Archive>
-void Process::serialize(Archive& ar, const unsigned int) {
+void Process::serialize(Archive& ar, const unsigned int file_version) {
     ar& boost::serialization::base_object<WaitObject>(*this);
     ar & handle_table;
     ar & codeset; // TODO: Replace with apploader reference
@@ -59,10 +59,24 @@ void Process::serialize(Archive& ar, const unsigned int) {
     ar & no_thread_restrictions;
     ar & kernel_version;
     ar & ideal_processor;
+    if (file_version >= 1) {
+        ar & is_hle_module;
+    }
     ar & status;
     ar & process_id;
     ar & creation_time_ticks;
+    if constexpr (Archive::is_loading::value) {
+        if (is_hle_module) {
+            kernel.memory.UnregisterPageTable(vm_manager.page_table);
+        }
+    }
     ar & vm_manager;
+    if constexpr (Archive::is_loading::value) {
+        if (is_hle_module && vm_manager.page_table) {
+            kernel.memory.UnregisterPageTable(vm_manager.page_table);
+            vm_manager.page_table.reset();
+        }
+    }
     ar & memory_used;
     ar & memory_region;
     ar & holding_memory;
@@ -102,8 +116,9 @@ void CodeSet::Segment::serialize(Archive& ar, const unsigned int) {
 }
 SERIALIZE_IMPL(CodeSet::Segment)
 
-std::shared_ptr<Process> KernelSystem::CreateProcess(std::shared_ptr<CodeSet> code_set) {
-    auto process{std::make_shared<Process>(*this)};
+std::shared_ptr<Process> KernelSystem::CreateProcess(std::shared_ptr<CodeSet> code_set,
+                                                     bool is_hle_module) {
+    auto process{std::make_shared<Process>(*this, is_hle_module)};
 
     process->codeset = std::move(code_set);
     process->flags.raw = 0;
@@ -113,6 +128,14 @@ std::shared_ptr<Process> KernelSystem::CreateProcess(std::shared_ptr<CodeSet> co
     process->creation_time_ticks = timing.GetTicks();
 
     process_list.push_back(process);
+    return process;
+}
+
+std::shared_ptr<Process> KernelSystem::CreateHLEModuleProcess(std::string name, u64 program_id) {
+    auto process = CreateProcess(CreateCodeSet(std::move(name), program_id), true);
+    process->codeset->entrypoint = 0;
+    process->resource_limit = ResourceLimit().GetForCategory(ResourceLimitCategory::Other);
+    process->status = ProcessStatus::Running;
     return process;
 }
 
@@ -695,9 +718,12 @@ void Process::FreeAllMemory() {
               resource_limit->GetCurrentValue(ResourceLimitType::Commit));
 }
 
-Kernel::Process::Process(KernelSystem& kernel)
-    : WaitObject(kernel), handle_table(kernel), vm_manager(kernel.memory, *this), kernel(kernel) {
-    kernel.memory.RegisterPageTable(vm_manager.page_table);
+Kernel::Process::Process(KernelSystem& kernel, bool hle_module)
+    : WaitObject(kernel), handle_table(kernel), is_hle_module(hle_module),
+      vm_manager(kernel.memory, *this, !hle_module), kernel(kernel) {
+    if (vm_manager.page_table) {
+        kernel.memory.RegisterPageTable(vm_manager.page_table);
+    }
 }
 Kernel::Process::~Process() {
     LOG_INFO(Kernel, "Cleaning up process {}", process_id);

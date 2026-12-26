@@ -976,7 +976,7 @@ static void HandleGetStopReason() {
         Core::System::GetInstance().GetAppLoader().ReadProgramId(program_id);
         auto process_list = Core::System::GetInstance().Kernel().GetProcessList();
         for (const auto& process : process_list) {
-            if (process->codeset->program_id == program_id) {
+            if (!process->is_hle_module && process->codeset->program_id == program_id) {
                 current_process = process.get();
                 current_process->SetUnscheduleMode(Kernel::UnscheduleMode::GDB);
                 is_running = false;
@@ -1846,7 +1846,7 @@ void HandleVCommand() {
         std::string_view arg = cmd_view.substr(delimiter_pos + 1);
         u32 pid = HexToInt(reinterpret_cast<const u8*>(arg.data()), arg.size());
         auto process = Core::System::GetInstance().Kernel().GetProcessById(pid);
-        if (!process) {
+        if (!process || process->is_hle_module) {
             SendReply("E02");
         } else {
             current_process = process.get();
