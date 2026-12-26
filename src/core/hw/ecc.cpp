@@ -229,6 +229,18 @@ std::vector<u8> Agree(PrivateKey private_key, PublicKey others_public_key) {
     return agreement;
 }
 
+std::vector<u8> AgreeProcess9Ticket(PrivateKey private_key, PublicKey others_public_key) {
+    const auto point = others_public_key.AsCryptoPPPoint();
+    if (point.identity) {
+        // Process9's point multiplication (0808032C) preserves the identity, and
+        // its agreement wrapper (0807E5E6) extracts the X coordinate without
+        // rejecting it. The identity has an all-zero coordinate encoding.
+        // Return that raw coordinate; the ticket layer performs the SHA-1 step.
+        return std::vector<u8>(INT_SIZE);
+    }
+    return Agree(private_key, others_public_key);
+}
+
 const PublicKey& GetRootPublicKey() {
     return root_public;
 }

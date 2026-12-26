@@ -208,6 +208,14 @@ std::vector<u8> Certificate::ECDHAgree(const HW::ECC::PublicKey& others_public_k
     return HW::ECC::Agree(certificate_private_key_ecc, others_public_key);
 }
 
+std::vector<u8> Certificate::ECDHAgreeForTicket(const HW::ECC::PublicKey& others_public_key) {
+    if (certificate_body.key_type != PublicKeyType::ECC) {
+        LOG_ERROR(HW, "Tried to agree with a non ECC certificate");
+        return {};
+    }
+    return HW::ECC::AgreeProcess9Ticket(certificate_private_key_ecc, others_public_key);
+}
+
 std::vector<u8> Certificate::SerializeSignature() const {
     std::vector<u8> ret;
     ret.resize(Common::AlignUp(certificate_signature.size() + sizeof(u32) + 1, 0x40));

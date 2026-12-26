@@ -67,5 +67,9 @@ bool Verify(std::span<const u8> data, Signature signature, PublicKey public_key)
 /// Returns an empty vector if the key agreement fails.
 std::vector<u8> Agree(PrivateKey private_key, PublicKey others_public_key);
 
+// Process9 ticket agreement returns the encoded X coordinate, including for the identity.
+// This is the legacy firmware contract, not a general-purpose ECDH operation.
+std::vector<u8> AgreeProcess9Ticket(PrivateKey private_key, PublicKey others_public_key);
+
 const PublicKey& GetRootPublicKey();
 } // namespace HW::ECC

@@ -27,6 +27,25 @@ TEST_CASE("ECC agreement rejects the point at infinity", "[core][hw][ecc]") {
     CHECK(HW::ECC::Agree(private_key, identity).empty());
 }
 
+TEST_CASE("Process9 ticket agreement encodes the identity coordinate", "[core][hw][ecc]") {
+    const auto private_key_a = HW::ECC::GenerateKeyPair().first;
+    const auto private_key_b = HW::ECC::GenerateKeyPair().first;
+    const HW::ECC::PublicKey identity{};
+    const std::vector<u8> expected(HW::ECC::INT_SIZE);
+
+    CHECK(HW::ECC::AgreeProcess9Ticket(private_key_a, identity) == expected);
+    CHECK(HW::ECC::AgreeProcess9Ticket(private_key_b, identity) == expected);
+    CHECK(HW::ECC::Agree(private_key_a, identity).empty());
+}
+
+TEST_CASE("Process9 ticket agreement preserves regular ECC agreement", "[core][hw][ecc]") {
+    const auto private_key = HW::ECC::GenerateKeyPair().first;
+    const auto public_key = HW::ECC::GenerateKeyPair().second;
+    const auto expected = HW::ECC::Agree(private_key, public_key);
+    REQUIRE_FALSE(expected.empty());
+    CHECK(HW::ECC::AgreeProcess9Ticket(private_key, public_key) == expected);
+}
+
 TEST_CASE("ECC verification rejects the point at infinity", "[core][hw][ecc]") {
     const auto [private_key, public_key] = HW::ECC::GenerateKeyPair();
     const std::array<u8, 3> message{1, 2, 3};

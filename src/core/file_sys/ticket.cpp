@@ -40,7 +40,7 @@ Loader::ResultStatus Ticket::DoTitlekeyFixup() {
 
     HW::ECC::PublicKey ticket_ecc_public = HW::ECC::CreateECCPublicKey(ticket_body.ecc_public_key);
 
-    auto agreement = ct_cert.ECDHAgree(ticket_ecc_public);
+    auto agreement = ct_cert.ECDHAgreeForTicket(ticket_ecc_public);
     if (agreement.empty()) {
         const bool public_key_is_zero =
             std::all_of(ticket_body.ecc_public_key.begin(), ticket_body.ecc_public_key.end(),
