@@ -132,6 +132,9 @@ public:
          */
         void GetConnectingLocation(Kernel::HLERequestContext& ctx);
 
+        /// Copies ACConfig and sets its application type byte at offset 7 to a value from 0 to 6.
+        void SetFromApplication(Kernel::HLERequestContext& ctx);
+
         /**
          * AC::SetRequestEulaVersion service function
          *  Inputs:
