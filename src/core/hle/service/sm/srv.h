@@ -6,7 +6,11 @@
 
 #include <memory>
 #include <unordered_map>
+#include <vector>
 #include <boost/serialization/export.hpp>
+#include <boost/serialization/shared_ptr.hpp>
+#include <boost/serialization/vector.hpp>
+#include <boost/serialization/version.hpp>
 #include "core/hle/service/service.h"
 
 namespace Core {
@@ -34,12 +38,32 @@ private:
     void GetServiceHandle(Kernel::HLERequestContext& ctx);
     void Subscribe(Kernel::HLERequestContext& ctx);
     void Unsubscribe(Kernel::HLERequestContext& ctx);
+    void ReceiveNotification(Kernel::HLERequestContext& ctx);
     void PublishToSubscriber(Kernel::HLERequestContext& ctx);
     void RegisterService(Kernel::HLERequestContext& ctx);
 
+    struct NotificationState {
+        u32 process_id{};
+        std::shared_ptr<Kernel::Semaphore> semaphore;
+        std::vector<u32> subscriptions;
+        std::vector<u32> pending;
+
+        template <class Archive>
+        void serialize(Archive& ar, const unsigned int) {
+            ar & process_id;
+            ar & semaphore;
+            ar & subscriptions;
+            ar & pending;
+        }
+    };
+
+    NotificationState* FindNotificationState(Kernel::HLERequestContext& ctx);
+    void RemoveExitedNotificationStates(Kernel::KernelSystem& kernel);
+
     Core::System& system;
-    std::shared_ptr<Kernel::Semaphore> notification_semaphore;
+    std::shared_ptr<Kernel::Semaphore> notification_semaphore; // Legacy save-state field.
     std::unordered_map<std::string, std::shared_ptr<Kernel::Event>> get_service_handle_delayed_map;
+    std::vector<NotificationState> notification_states;
 
     template <class Archive>
     void serialize(Archive& ar, const unsigned int);
@@ -51,3 +75,4 @@ private:
 SERVICE_CONSTRUCT(Service::SM::SRV)
 BOOST_CLASS_EXPORT_KEY(Service::SM::SRV)
 BOOST_CLASS_EXPORT_KEY(Service::SM::SRV::ThreadCallback)
+BOOST_CLASS_VERSION(Service::SM::SRV, 1)
