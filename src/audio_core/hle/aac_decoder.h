@@ -21,6 +21,7 @@ public:
 private:
     BinaryMessage Decode(const BinaryMessage& request);
     bool OpenNewDecoder();
+    void CloseDecoder();
 
     Memory::MemorySystem& memory;
     NeAACDecHandle decoder = nullptr;

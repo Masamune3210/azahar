@@ -12,10 +12,7 @@ AACDecoder::AACDecoder(Memory::MemorySystem& memory) : memory(memory) {
 }
 
 AACDecoder::~AACDecoder() {
-    if (decoder) {
-        NeAACDecClose(decoder);
-        decoder = nullptr;
-    }
+    CloseDecoder();
 }
 
 BinaryMessage AACDecoder::ProcessRequest(const BinaryMessage& request) {
@@ -42,7 +39,12 @@ BinaryMessage AACDecoder::ProcessRequest(const BinaryMessage& request) {
     case DecoderCommand::EncodeDecode: {
         return Decode(request);
     }
-    case DecoderCommand::Shutdown:
+    case DecoderCommand::Shutdown: {
+        CloseDecoder();
+        BinaryMessage response = request;
+        response.header.result = ResultStatus::Success;
+        return response;
+    }
     case DecoderCommand::SaveState:
     case DecoderCommand::LoadState: {
         LOG_WARNING(Audio_DSP, "Got unimplemented AAC binary request: {}",
@@ -160,10 +162,7 @@ BinaryMessage AACDecoder::Decode(const BinaryMessage& request) {
 }
 
 bool AACDecoder::OpenNewDecoder() {
-    if (decoder) {
-        NeAACDecClose(decoder);
-    }
-    decoder_initialized = false;
+    CloseDecoder();
 
     decoder = NeAACDecOpen();
     if (decoder == nullptr) {
@@ -182,6 +181,14 @@ bool AACDecoder::OpenNewDecoder() {
     }
 
     return true;
+}
+
+void AACDecoder::CloseDecoder() {
+    if (decoder) {
+        NeAACDecClose(decoder);
+        decoder = nullptr;
+    }
+    decoder_initialized = false;
 }
 
 } // namespace AudioCore::HLE

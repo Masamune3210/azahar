@@ -1,6 +1,51 @@
 // Copyright 2019 Citra Emulator Project
 // Licensed under GPLv2 or any later version
 // Refer to the misc/licenses/gplv2.txt file included.
+
+#include <algorithm>
+#include <cstring>
+#include <catch2/catch_test_macros.hpp>
+#include "audio_core/hle/aac_decoder.h"
+#include "audio_fixures.h"
+#include "core/core.h"
+#include "core/memory.h"
+
+TEST_CASE("DSP HLE AAC decoder shutdown", "[audio_core][aac]") {
+    Core::System system;
+    Memory::MemorySystem memory{system};
+    AudioCore::HLE::AACDecoder decoder{memory};
+    AudioCore::HLE::BinaryMessage request{};
+    request.header.codec = AudioCore::HLE::DecoderCodec::DecodeAAC;
+    request.header.cmd = AudioCore::HLE::DecoderCommand::Init;
+    REQUIRE(decoder.ProcessRequest(request).header.result == AudioCore::HLE::ResultStatus::Success);
+
+    request.header.cmd = AudioCore::HLE::DecoderCommand::Shutdown;
+    request.data.fill(0x5A);
+    const auto response = decoder.ProcessRequest(request);
+    CHECK(response.header.codec == request.header.codec);
+    CHECK(response.header.cmd == request.header.cmd);
+    CHECK(response.header.result == AudioCore::HLE::ResultStatus::Success);
+    CHECK(response.data == request.data);
+    CHECK(decoder.ProcessRequest(request).header.result == AudioCore::HLE::ResultStatus::Success);
+
+    auto* fcram = memory.GetFCRAMPointer(0);
+    std::memcpy(fcram, fixure_buffer[0].data(), fixure_buffer_size);
+    std::fill_n(fcram + 0x1000, 0x1000, 0x5A);
+    std::fill_n(fcram + 0x4000, 0x1000, 0x5A);
+    request.header.cmd = AudioCore::HLE::DecoderCommand::EncodeDecode;
+    request.decode_aac_request = {};
+    request.decode_aac_request.src_addr = Memory::FCRAM_PADDR;
+    request.decode_aac_request.size = fixure_buffer_size;
+    request.decode_aac_request.dst_addr_ch0 = Memory::FCRAM_PADDR + 0x1000;
+    request.decode_aac_request.dst_addr_ch1 = Memory::FCRAM_PADDR + 0x4000;
+    CHECK(decoder.ProcessRequest(request).header.result == AudioCore::HLE::ResultStatus::Error);
+    CHECK(std::all_of(fcram + 0x1000, fcram + 0x2000, [](u8 b) { return b == 0x5A; }));
+    CHECK(std::all_of(fcram + 0x4000, fcram + 0x5000, [](u8 b) { return b == 0x5A; }));
+
+    request.header.cmd = AudioCore::HLE::DecoderCommand::Init;
+    CHECK(decoder.ProcessRequest(request).header.result == AudioCore::HLE::ResultStatus::Success);
+}
+
 #if defined(HAVE_MF) || defined(HAVE_FFMPEG)
 
 #include <catch2/catch_test_macros.hpp>
