@@ -2,6 +2,7 @@
 // Licensed under GPLv2 or any later version
 // Refer to the misc/licenses/gplv2.txt file included.
 
+#include <algorithm>
 #include <sstream>
 #include <boost/iostreams/device/file_descriptor.hpp>
 #include <boost/iostreams/stream.hpp>
@@ -36,6 +37,11 @@ CryptoPPECCPrivateKey PrivateKey::AsCryptoPPPrivateKey() const {
 }
 
 CryptoPPPoint PublicKey::AsCryptoPPPoint() const {
+    // Process9 represents the point at infinity as two zero-filled coordinates.
+    // Crypto++ represents it with the identity flag, not the affine point (0, 0).
+    if (std::all_of(xy.begin(), xy.end(), [](u8 value) { return value == 0; })) {
+        return CryptoPPPoint{};
+    }
     return CryptoPP::EC2N::Point(CryptoPP::PolynomialMod2(x.data(), x.size()),
                                  CryptoPP::PolynomialMod2(y.data(), y.size()));
 }
@@ -148,8 +154,12 @@ PublicKey MakePublicKey(const CryptoPPECCPrivateKey& private_key_cpp) {
 
     private_key_cpp.MakePublicKey(public_key_cpp);
 
-    public_key_cpp.GetPublicElement().x.Encode(public_key.x.data(), public_key.x.size());
-    public_key_cpp.GetPublicElement().y.Encode(public_key.y.data(), public_key.y.size());
+    const auto& point = public_key_cpp.GetPublicElement();
+    if (point.identity) {
+        return PublicKey{};
+    }
+    point.x.Encode(public_key.x.data(), public_key.x.size());
+    point.y.Encode(public_key.y.data(), public_key.y.size());
 
     return public_key;
 }
@@ -182,6 +192,9 @@ Signature Sign(std::span<const u8> data, PrivateKey private_key) {
 }
 
 bool Verify(std::span<const u8> data, Signature signature, PublicKey public_key) {
+    if (public_key.AsCryptoPPPoint().identity) {
+        return false;
+    }
     CryptoPP::ECDSA<CryptoPP::EC2N, CryptoPP::SHA256>::Verifier verifier(
         public_key.AsCryptoPPPublicKey());
 
@@ -190,6 +203,13 @@ bool Verify(std::span<const u8> data, Signature signature, PublicKey public_key)
 }
 
 std::vector<u8> Agree(PrivateKey private_key, PublicKey others_public_key) {
+    const auto point = others_public_key.AsCryptoPPPoint();
+    // The identity is a valid group element, but not a valid ECDH peer key.
+    // Reject it before encoding, including in Crypto++ debug builds.
+    if (point.identity) {
+        LOG_ERROR(HW, "ECDH agreement failed: peer point is the identity");
+        return {};
+    }
     CryptoPP::ECDH<CryptoPP::EC2N, CryptoPP::NoCofactorMultiplication>::Domain domain(
         CryptoPP::ASN1::sect233r1());
     CryptoPP::DL_GroupParameters_EC<CryptoPP::EC2N> params(CryptoPP::ASN1::sect233r1());
@@ -199,7 +219,7 @@ std::vector<u8> Agree(PrivateKey private_key, PublicKey others_public_key) {
     private_key.AsCryptoPPInteger().Encode(private_encoded.data(), private_encoded.size());
 
     std::vector<u8> others_public_encoded(params.GetEncodedElementSize(true));
-    params.EncodeElement(true, others_public_key.AsCryptoPPPoint(), others_public_encoded.data());
+    params.EncodeElement(true, point, others_public_encoded.data());
 
     if (!domain.Agree(agreement.data(), private_encoded.data(), others_public_encoded.data())) {
         LOG_ERROR(HW, "ECDH agreement failed");
