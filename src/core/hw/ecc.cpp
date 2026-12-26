@@ -203,6 +203,7 @@ std::vector<u8> Agree(PrivateKey private_key, PublicKey others_public_key) {
 
     if (!domain.Agree(agreement.data(), private_encoded.data(), others_public_encoded.data())) {
         LOG_ERROR(HW, "ECDH agreement failed");
+        return {};
     }
 
     return agreement;
