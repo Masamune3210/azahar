@@ -493,11 +493,11 @@ void Module::APTInterface::SendParameter(Kernel::HLERequestContext& ctx) {
     const auto object = rp.PopGenericObject();
     const auto buffer = rp.PopStaticBuffer();
 
-    LOG_WARNING(Service_APT,
-                "called src_app_id={:#010X}, dst_app_id={:#010X}, signal_type={:#010X},"
-                "buffer_size={:#010X}, object={}",
-                src_app_id, dst_app_id, signal_type, buffer_size,
-                object ? object->GetName() : "(null)");
+    LOG_DEBUG(Service_APT,
+              "called src_app_id={:#010X}, dst_app_id={:#010X}, signal_type={:#010X}, "
+              "buffer_size={:#010X}, object={}",
+              src_app_id, dst_app_id, signal_type, buffer_size,
+              object ? object->GetName() : "(null)");
 
     IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
     rb.Push(apt->applet_manager->SendParameter({
@@ -731,9 +731,19 @@ void Module::APTInterface::AppletUtility(Kernel::HLERequestContext& ctx) {
     const auto output_size = rp.Pop<u32>();
     [[maybe_unused]] const auto input = rp.PopStaticBuffer();
 
-    LOG_WARNING(Service_APT,
-                "(STUBBED) called command={:#010X}, input_size={:#010X}, output_size={:#010X}",
-                utility_command, input_size, output_size);
+    if (utility_command == 0x4) {
+        LOG_DEBUG(Service_APT,
+                  "(STUBBED) SleepIfShellClosed, input_size={:#010X}, output_size={:#010X}",
+                  input_size, output_size);
+    } else if (utility_command == 0x7) {
+        LOG_DEBUG(Service_APT,
+                  "(STUBBED) UnlockTransition, input_size={:#010X}, output_size={:#010X}",
+                  input_size, output_size);
+    } else {
+        LOG_WARNING(Service_APT,
+                    "(STUBBED) called command={:#010X}, input_size={:#010X}, output_size={:#010X}",
+                    utility_command, input_size, output_size);
+    }
 
     std::vector<u8> out(output_size);
     if (utility_command == 0x6 && output_size > 0) {
@@ -1001,8 +1011,12 @@ void Module::APTInterface::ReplySleepQuery(Kernel::HLERequestContext& ctx) {
     const auto from_app_id = rp.PopEnum<AppletId>();
     const auto reply_value = rp.PopEnum<SleepQueryReply>();
 
-    LOG_WARNING(Service_APT, "(STUBBED) called, from_app_id={:08X}, reply_value={:08X}",
-                from_app_id, reply_value);
+    if (reply_value == SleepQueryReply::Reject) {
+        LOG_DEBUG(Service_APT, "(STUBBED) rejected sleep query, from_app_id={:08X}", from_app_id);
+    } else {
+        LOG_WARNING(Service_APT, "(STUBBED) called, from_app_id={:08X}, reply_value={:08X}",
+                    from_app_id, reply_value);
+    }
 
     IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
     rb.Push(ResultSuccess);
