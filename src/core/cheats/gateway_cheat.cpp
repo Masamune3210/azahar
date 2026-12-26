@@ -238,6 +238,10 @@ void GatewayCheat::Execute(Core::System& system, u32 process_id) const {
     if (!process) {
         return;
     }
+    if (process->is_hle_module) {
+        LOG_WARNING(Core, "Cannot execute cheats on host-backed module {}", process->GetName());
+        return;
+    }
 
     auto Read8 = [&memory, &process](VAddr addr) { return memory.Read8(*process, addr); };
     auto Read16 = [&memory, &process](VAddr addr) { return memory.Read16(*process, addr); };

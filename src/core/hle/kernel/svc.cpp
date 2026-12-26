@@ -622,6 +622,10 @@ Result SVC::TerminateProcess(Handle handle) {
     std::shared_ptr<Process> process =
         kernel.GetCurrentProcess()->handle_table.Get<Process>(handle);
     R_UNLESS(process, ResultInvalidHandle);
+    if (process->is_hle_module) {
+        LOG_WARNING(Kernel_SVC, "Cannot terminate host-backed module {}", process->GetName());
+        return ResultNotImplemented;
+    }
 
     kernel.TerminateProcess(process);
     return ResultSuccess;
@@ -1252,6 +1256,11 @@ Result SVC::GetResourceLimit(Handle* resource_limit, Handle process_handle) {
     std::shared_ptr<Process> current_process = kernel.GetCurrentProcess();
     std::shared_ptr<Process> process = current_process->handle_table.Get<Process>(process_handle);
     R_UNLESS(process, ResultInvalidHandle);
+    if (process->is_hle_module) {
+        LOG_WARNING(Kernel_SVC, "Cannot query resource limits of host-backed module {}",
+                    process->GetName());
+        return ResultNotImplemented;
+    }
 
     return current_process->handle_table.Create(resource_limit, process->resource_limit);
 }
@@ -1557,6 +1566,10 @@ Result SVC::QueryProcessMemory(MemoryInfo* memory_info, PageInfo* page_info, Han
     std::shared_ptr<Process> process =
         kernel.GetCurrentProcess()->handle_table.Get<Process>(process_handle);
     R_UNLESS(process, ResultInvalidHandle);
+    if (process->is_hle_module) {
+        LOG_WARNING(Kernel_SVC, "Cannot query memory of host-backed module {}", process->GetName());
+        return ResultNotImplemented;
+    }
 
     auto vma = process->vm_manager.FindVMA(addr);
     R_UNLESS(vma != process->vm_manager.vma_map.end(), ResultInvalidAddress);
@@ -2026,6 +2039,13 @@ Result SVC::GetProcessInfo(s64* out, Handle process_handle, u32 type) {
     std::shared_ptr<Process> process =
         kernel.GetCurrentProcess()->handle_table.Get<Process>(process_handle);
     R_UNLESS(process, ResultInvalidHandle);
+    if (process->is_hle_module &&
+        type != static_cast<u32>(ProcessInfoType::LUMA_CUSTOM_PROCESS_NAME) &&
+        type != static_cast<u32>(ProcessInfoType::LUMA_CUSTOM_PROCESS_TITLE_ID)) {
+        LOG_WARNING(Kernel_SVC, "Cannot query process info type {} of host-backed module {}", type,
+                    process->GetName());
+        return ResultNotImplemented;
+    }
 
     switch (static_cast<ProcessInfoType>(type)) {
     case ProcessInfoType::PRIVATE_AND_SHARED_USED_MEMORY:
@@ -2178,6 +2198,10 @@ Result SVC::MapProcessMemoryEx(Handle dst_process_handle, u32 dst_address,
         kernel.GetCurrentProcess()->handle_table.Get<Process>(src_process_handle);
 
     R_UNLESS(dst_process && src_process, ResultInvalidHandle);
+    if (dst_process->is_hle_module || src_process->is_hle_module) {
+        LOG_WARNING(Kernel_SVC, "Cannot map memory of a host-backed module");
+        return ResultNotImplemented;
+    }
 
     if (size & 0xFFF) {
         size = (size & ~0xFFF) + Memory::CITRA_PAGE_SIZE;
@@ -2221,6 +2245,10 @@ Result SVC::UnmapProcessMemoryEx(Handle process, u32 dst_address, u32 size) {
     std::shared_ptr<Process> dst_process =
         kernel.GetCurrentProcess()->handle_table.Get<Process>(process);
     R_UNLESS(dst_process, ResultInvalidHandle);
+    if (dst_process->is_hle_module) {
+        LOG_WARNING(Kernel_SVC, "Cannot unmap memory of a host-backed module");
+        return ResultNotImplemented;
+    }
 
     if (size & 0xFFF) {
         size = (size & ~0xFFF) + Memory::CITRA_PAGE_SIZE;
@@ -2239,6 +2267,10 @@ Result SVC::ControlProcess(Handle process_handle, u32 process_OP, u32 varg2, u32
     std::shared_ptr<Process> process =
         kernel.GetCurrentProcess()->handle_table.Get<Process>(process_handle);
     R_UNLESS(process, ResultInvalidHandle);
+    if (process->is_hle_module) {
+        LOG_WARNING(Kernel_SVC, "Cannot control host-backed module {}", process->GetName());
+        return ResultNotImplemented;
+    }
 
     switch (static_cast<ControlProcessOP>(process_OP)) {
     case ControlProcessOP::PROCESSOP_SET_MMU_TO_RWX: {

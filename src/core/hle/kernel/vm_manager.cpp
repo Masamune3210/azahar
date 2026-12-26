@@ -52,8 +52,9 @@ void VirtualMemoryArea::serialize(Archive& ar, const unsigned int) {
 }
 SERIALIZE_IMPL(VirtualMemoryArea)
 
-VMManager::VMManager(Memory::MemorySystem& memory, Kernel::Process& proc)
-    : page_table(std::make_shared<Memory::PageTable>()), memory(memory), process(proc) {
+VMManager::VMManager(Memory::MemorySystem& memory, Kernel::Process& proc, bool has_address_space)
+    : page_table(has_address_space ? std::make_shared<Memory::PageTable>() : nullptr),
+      memory(memory), process(proc) {
     Reset();
 }
 
@@ -69,9 +70,10 @@ void VMManager::Reset() {
     initial_vma.size = MAX_ADDRESS;
     vma_map.emplace(initial_vma.base, initial_vma);
 
-    page_table->Clear();
-
-    UpdatePageTableForVMA(initial_vma);
+    if (page_table) {
+        page_table->Clear();
+        UpdatePageTableForVMA(initial_vma);
+    }
 }
 
 VMManager::VMAHandle VMManager::FindVMA(VAddr target) const {

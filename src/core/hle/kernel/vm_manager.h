@@ -111,7 +111,8 @@ public:
     std::map<VAddr, VirtualMemoryArea> vma_map;
     using VMAHandle = decltype(vma_map)::const_iterator;
 
-    explicit VMManager(Memory::MemorySystem& memory, Kernel::Process& proc);
+    explicit VMManager(Memory::MemorySystem& memory, Kernel::Process& proc,
+                       bool has_address_space = true);
     ~VMManager();
 
     /// Clears the address space map, re-initializing with a single free area.

@@ -9,6 +9,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 #include <boost/container/flat_map.hpp>
 #include <boost/serialization/base_object.hpp>
 #include <boost/serialization/shared_ptr.hpp>
@@ -198,6 +199,11 @@ private:
 
 /// Initialize ServiceManager
 void Init(Core::System& system, u64 loading_titleid, std::vector<u64>& lle_modules, bool allow_lle);
+
+/// Restore HLE service interfaces absent from older save states.
+void RestoreHLEServiceInterfaces(Core::System& system, const std::vector<u64>& lle_modules);
+/// Restore identities absent from save states created before HLE modules had processes.
+void RestoreHLEModuleProcesses(Kernel::KernelSystem& kernel, const std::vector<u64>& lle_modules);
 
 struct ServiceModuleInfo {
     std::string name;

@@ -1046,6 +1046,8 @@ void System::serialize(Archive& ar, const unsigned int file_version) {
     if (Archive::is_loading::value) {
         u32 cheats_pid;
         ar & cheats_pid;
+        Service::RestoreHLEServiceInterfaces(*this, lle_modules);
+        Service::RestoreHLEModuleProcesses(*kernel, lle_modules);
         timing->UnlockEventQueue();
         cheat_engine.Connect(cheats_pid);
 

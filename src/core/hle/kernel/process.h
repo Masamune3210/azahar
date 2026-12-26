@@ -135,7 +135,7 @@ private:
 
 class Process final : public WaitObject {
 public:
-    explicit Process(Kernel::KernelSystem& kernel);
+    explicit Process(Kernel::KernelSystem& kernel, bool hle_module = false);
     ~Process() override;
 
     std::string GetTypeName() const override {
@@ -173,6 +173,8 @@ public:
     u16 kernel_version = 0;
     /// The default CPU for this process, threads are scheduled on this cpu by default.
     u8 ideal_processor = 0;
+    /// Host-backed module identities have no guest threads or address space.
+    bool is_hle_module = false;
     /// Current status of the process
     ProcessStatus status;
 
@@ -265,5 +267,6 @@ BOOST_CLASS_EXPORT_KEY(Kernel::AddressMapping)
 BOOST_CLASS_EXPORT_KEY(Kernel::CodeSet)
 BOOST_CLASS_EXPORT_KEY(Kernel::CodeSet::Segment)
 BOOST_CLASS_EXPORT_KEY(Kernel::Process)
+BOOST_CLASS_VERSION(Kernel::Process, 1)
 CONSTRUCT_KERNEL_OBJECT(Kernel::CodeSet)
 CONSTRUCT_KERNEL_OBJECT(Kernel::Process)
