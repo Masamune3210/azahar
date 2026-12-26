@@ -63,6 +63,7 @@ public:
     HW::ECC::Signature Sign(std::span<const u8> data);
 
     std::vector<u8> ECDHAgree(const HW::ECC::PublicKey& others_public_key);
+    std::vector<u8> ECDHAgreeForTicket(const HW::ECC::PublicKey& others_public_key);
 
     std::vector<u8> SerializeSignature() const;
     std::vector<u8> SerializeBody() const;
