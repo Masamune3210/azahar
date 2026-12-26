@@ -208,9 +208,10 @@ public:
     virtual Result Control(u32 action, u8* input, size_t input_size, u8* output,
                            size_t output_size) {
         LOG_WARNING(Service_FS,
-                    "(STUBBED) called, archive={}, action={:08X}, input_size={:08X}, "
+                    "(STUBBED) called, archive={}, action={:08X}{}, input_size={:08X}, "
                     "output_size={:08X}",
-                    GetName(), action, input_size, output_size);
+                    GetName(), action, action == 0 ? " (save-data commit)" : "", input_size,
+                    output_size);
         return ResultSuccess;
     }
 
