@@ -11,6 +11,7 @@ add_executable(tests
     core/hle/service/am_twl_resource.cpp
     core/hle/service/frd_account.cpp
     core/hle/service/gsp_lcd.cpp
+    core/hle/service/srv_notifications.cpp
     core/memory/memory.cpp
     core/memory/vm_manager.cpp
     precompiled_headers.h
