@@ -27,7 +27,7 @@
 #include "input_common/udp/client.h"
 #include "network/network.h"
 
-const std::array<QtConfig::DirectoryInfo, 11> QtConfig::directories{{
+const std::array<QtConfig::DirectoryInfo, 12> QtConfig::directories{{
     {FileUtil::UserPath::ConfigDir, "config",
      QT_TRANSLATE_NOOP("ConfigureStorage", "Configuration")},
     {FileUtil::UserPath::CheatsDir, "cheats", QT_TRANSLATE_NOOP("ConfigureStorage", "Cheats")},
@@ -42,6 +42,8 @@ const std::array<QtConfig::DirectoryInfo, 11> QtConfig::directories{{
     {FileUtil::UserPath::IconsDir, "icons", QT_TRANSLATE_NOOP("ConfigureStorage", "Icons")},
     {FileUtil::UserPath::DLLDir, "dll", QT_TRANSLATE_NOOP("ConfigureStorage", "DLLs")},
     {FileUtil::UserPath::CacheDir, "cache", QT_TRANSLATE_NOOP("ConfigureStorage", "Cache")},
+    {FileUtil::UserPath::SDMCSaveDataDir, "sdmc_saves",
+     QT_TRANSLATE_NOOP("ConfigureStorage", "SD application saves and extdata")},
 }};
 
 namespace {
@@ -53,7 +55,7 @@ QString DirectorySettingsPath(const QString& name) {
 }
 
 QString NormalizeDirectory(const QString& path) {
-    return QDir::cleanPath(QDir::fromNativeSeparators(path));
+    return path.isEmpty() ? QString{} : QDir::cleanPath(QDir::fromNativeSeparators(path));
 }
 
 bool ValidateDirectory(const QtConfig::DirectoryInfo& info, const QString& directory,
