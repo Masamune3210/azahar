@@ -26,8 +26,11 @@ ConfigureStorage::ConfigureStorage(bool is_powered_on_, QWidget* parent)
     connect(ui->directory_type, &QComboBox::currentIndexChanged, this,
             [this](int) { UpdateDirectoryDisplay(); });
     connect(ui->open_config_dir, &QPushButton::clicked, this, [this]() {
-        QDesktopServices::openUrl(
-            QUrl::fromLocalFile(directories.at(ui->directory_type->currentIndex())));
+        const QString directory = directories.at(ui->directory_type->currentIndex());
+        QDesktopServices::openUrl(QUrl::fromLocalFile(
+            directory.isEmpty()
+                ? QString::fromStdString(FileUtil::GetUserPath(FileUtil::UserPath::SDMCDir))
+                : directory));
     });
     connect(ui->change_config_dir, &QPushButton::clicked, this, [this]() {
         const int index = ui->directory_type->currentIndex();
@@ -102,7 +105,11 @@ void ConfigureStorage::UpdateDirectoryDisplay() {
     const QString directory = directories.at(directory_index);
     ui->config_dir_path->setText(directory.isEmpty() ? tr("Default (SDMC)")
                                                    : QDir::cleanPath(directory));
-    ui->open_config_dir->setEnabled(QFileInfo(directory).isDir());
+    const QString effective_directory =
+        directory.isEmpty()
+            ? QString::fromStdString(FileUtil::GetUserPath(FileUtil::UserPath::SDMCDir))
+            : directory;
+    ui->open_config_dir->setEnabled(QFileInfo(effective_directory).isDir());
 }
 
 void ConfigureStorage::SetConfiguration() {
@@ -141,9 +148,36 @@ void ConfigureStorage::ApplyConfiguration() {
 }
 
 bool ConfigureStorage::ApplyDirectories() {
-    if (QtConfig::GetConfiguredDirectories() == directories) {
+    const auto previous_directories = QtConfig::GetConfiguredDirectories();
+    if (previous_directories == directories) {
         return true;
     }
+
+    for (std::size_t i = 0; i < QtConfig::directories.size(); ++i) {
+        if (QtConfig::directories[i].path != FileUtil::UserPath::SDMCSaveDataDir) {
+            continue;
+        }
+        const auto index = static_cast<qsizetype>(i);
+        if (previous_directories.at(index) == directories.at(index)) {
+            break;
+        }
+        if (is_powered_on) {
+            QMessageBox::critical(this, tr("Save Storage"),
+                                  tr("Stop emulation before changing the save directory."));
+            return false;
+        }
+        if (QMessageBox::question(
+                this, tr("Change Save Storage"),
+                tr("Existing saves and extdata are not moved automatically. Before starting a "
+                   "game after restarting Azahar, close Azahar and copy the complete save "
+                   "archives to the new location. Never overwrite a different save. "
+                   "The active save location remains unchanged until restart. Continue?"),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
+            return false;
+        }
+        break;
+    }
+
     if (QMessageBox::question(
             this, tr("Change User Data Directories"),
             tr("The selected directories will be used after restarting Azahar. Files are not "
