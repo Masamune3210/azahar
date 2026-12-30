@@ -32,7 +32,7 @@ public:
         const char* key;
         const char* label;
     };
-    static const std::array<DirectoryInfo, 11> directories;
+    static const std::array<DirectoryInfo, 12> directories;
     static bool InitializeConfigDirectory(QString& error);
     static bool SetConfiguredDirectories(const QStringList& paths, QString& error);
     static QStringList GetConfiguredDirectories();
