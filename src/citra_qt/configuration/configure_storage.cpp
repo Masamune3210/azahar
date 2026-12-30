@@ -151,37 +151,29 @@ bool ConfigureStorage::ApplyDirectories() {
         return true;
     }
 
+    bool save_changed = false;
     for (std::size_t i = 0; i < QtConfig::directories.size(); ++i) {
-        if (QtConfig::directories[i].path != FileUtil::UserPath::SDMCSaveDataDir) {
-            continue;
-        }
-        const auto index = static_cast<qsizetype>(i);
-        if (previous_directories.at(index) == directories.at(index)) {
+        if (QtConfig::directories[i].path == FileUtil::UserPath::SDMCSaveDataDir) {
+            const auto index = static_cast<qsizetype>(i);
+            save_changed = previous_directories.at(index) != directories.at(index);
             break;
         }
-        if (is_powered_on) {
-            QMessageBox::critical(this, tr("Save Storage"),
-                                  tr("Stop emulation before changing the save directory."));
-            return false;
-        }
-        if (QMessageBox::question(
-                this, tr("Change Save Storage"),
-                tr("On the next launch, Azahar will copy and verify the existing SD saves and "
-                   "extdata before starting any game. Original saves will be retained, and "
-                   "conflicting destinations will stop migration. The active save location "
-                   "remains unchanged until restart. Continue?"),
-                QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
-            return false;
-        }
-        break;
+    }
+    if (save_changed && is_powered_on) {
+        QMessageBox::critical(this, tr("Save Storage"),
+                              tr("Stop emulation before changing the save directory."));
+        return false;
     }
 
-    if (QMessageBox::question(
-            this, tr("Change User Data Directories"),
-            tr("The selected directories will be used after restarting Azahar. Only a "
-               "scheduled SD save migration copies files; other directories are not "
-               "automatically copied or moved. Continue?"),
-            QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
+    const auto message = save_changed
+        ? tr("On the next launch, Azahar will copy and verify existing SD saves and extdata. "
+             "Original saves will be retained, and conflicting destinations will stop migration. "
+             "Other directory changes do not copy or move files. Continue?")
+        : tr("The selected directories will be used after restarting Azahar. "
+             "Files are not automatically copied or moved. Continue?");
+    if (QMessageBox::question(this, tr("Change User Data Directories"), message,
+                              QMessageBox::Yes | QMessageBox::No,
+                              QMessageBox::No) != QMessageBox::Yes) {
         return false;
     }
     QString error;
