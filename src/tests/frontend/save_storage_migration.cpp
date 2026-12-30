@@ -104,3 +104,45 @@ TEST_CASE("SD storage path comparisons need no filesystem canonicalization",
     REQUIRE_FALSE(SaveStorage::RootsOverlap(root, QStringLiteral("X:/unmounted/sdmc-saves")));
     REQUIRE_FALSE(SaveStorage::RootsOverlap(root, QStringLiteral("Y:/unmounted/SDMC")));
 }
+
+TEST_CASE("Verified SD cleanup preserves installed content and redirected saves",
+          "[frontend][storage]") {
+    MigrationFixture fixture;
+    QString error;
+    REQUIRE(fixture.Migrate(error));
+    const auto source = SaveStorage::DisplayPath(fixture.source);
+    const auto destination = SaveStorage::DisplayPath(fixture.destination);
+    std::vector<SaveStorage::VerifiedArchive> verified;
+    REQUIRE(SaveStorage::VerifySDArchives(source, destination, true, verified, error));
+    REQUIRE(verified.size() == 2);
+    std::size_t removed = 0;
+    REQUIRE(SaveStorage::DeleteVerifiedSDArchives(source, destination, verified, removed, error));
+    REQUIRE(removed == 2);
+    REQUIRE_FALSE(fs::exists(fixture.source / fixture.save));
+    REQUIRE_FALSE(fs::exists(fixture.source / fixture.extdata));
+    REQUIRE(fs::exists(fixture.source / fixture.title / "content" / "00000000.app"));
+    for (const auto& archive : verified) {
+        REQUIRE(SaveStorage::Fingerprint(fixture.destination / archive.relative) ==
+                archive.manifest);
+    }
+}
+
+TEST_CASE("Verified SD cleanup refuses changes before removing any archive",
+          "[frontend][storage]") {
+    MigrationFixture fixture;
+    QString error;
+    REQUIRE(fixture.Migrate(error));
+    const auto source = SaveStorage::DisplayPath(fixture.source);
+    const auto destination = SaveStorage::DisplayPath(fixture.destination);
+    std::vector<SaveStorage::VerifiedArchive> verified;
+    REQUIRE(SaveStorage::VerifySDArchives(source, destination, true, verified, error));
+    MigrationFixture::Write(fixture.destination / fixture.extdata / "user" / "save", "changed");
+    std::size_t removed = 0;
+    REQUIRE_FALSE(SaveStorage::DeleteVerifiedSDArchives(source, destination, verified, removed,
+                                                        error));
+    REQUIRE(removed == 0);
+    REQUIRE(fs::exists(fixture.source / fixture.save));
+    REQUIRE(fs::exists(fixture.source / fixture.extdata));
+    REQUIRE_FALSE(SaveStorage::VerifySDArchives(source, destination, true, verified, error));
+    REQUIRE(verified.empty());
+}
