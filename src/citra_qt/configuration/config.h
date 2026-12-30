@@ -35,6 +35,7 @@ public:
     static const std::array<DirectoryInfo, 12> directories;
     static bool InitializeConfigDirectory(QString& error);
     static bool SetConfiguredDirectories(const QStringList& paths, QString& error);
+    static bool ValidateActiveSaveStorage(QString& error);
     static QStringList GetConfiguredDirectories();
 
     static const std::array<int, Settings::NativeButton::NumButtons> default_buttons;
