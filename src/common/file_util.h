@@ -73,6 +73,7 @@ enum class UserPath {
     StatesDir,
     SysDataDir,
     UserDir,
+    SDMCSaveDataDir, // Empty unless SD save storage is redirected.
 };
 
 // Replaces install-specific paths with standard placeholders, and back again
@@ -220,6 +221,16 @@ void SetCurrentRomPath(const std::string& path);
 // Returns a pointer to a string with a Citra data dir in the user's home
 // directory. To be used in "multi-user" mode (that is, installed).
 [[nodiscard]] const std::string& GetUserPath(UserPath path);
+
+// Resolve the backing root for emulated SD save archives, not the raw SDMC archive.
+// Preserve explicitly supplied alternate roots (for example, import tooling).
+[[nodiscard]] inline std::string_view ResolveSDSaveDataRoot(std::string_view sdmc_root) {
+    const auto& save_root = GetUserPath(UserPath::SDMCSaveDataDir);
+    if (!save_root.empty() && sdmc_root == GetUserPath(UserPath::SDMCDir)) {
+        return save_root;
+    }
+    return sdmc_root;
+}
 
 // Returns a pointer to a string with the default Citra data dir in the user's home
 // directory.
