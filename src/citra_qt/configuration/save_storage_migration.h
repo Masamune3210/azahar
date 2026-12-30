@@ -271,4 +271,129 @@ inline bool MigrateSDArchives(const QString& source_path, const QString& destina
     }
 }
 
+
+struct VerifiedArchive {
+    fs::path relative;
+    Manifest manifest;
+};
+
+// Verify the final published archives, including identical archives from a
+// previous attempt. Keep the exact manifests for the optional cleanup step.
+inline bool VerifySDArchives(const QString& source_path, const QString& destination_path,
+                             bool source_required, std::vector<VerifiedArchive>& verified,
+                             QString& error) {
+    verified.clear();
+    try {
+        if (!QFileInfo(source_path).isAbsolute() || !QFileInfo(destination_path).isAbsolute() ||
+            RootsOverlap(source_path, destination_path)) {
+            throw std::runtime_error("Save verification requires separate absolute roots");
+        }
+        const auto source = NativePath(NormalizePath(source_path));
+        const auto destination = NativePath(NormalizePath(destination_path));
+        if (Kind(source) == EntryKind::Missing && !source_required)
+            return true;
+        RequireDirectory(source);
+        RequireDirectory(destination);
+        for (const auto& relative : FindSDArchives(source)) {
+            auto manifest = Fingerprint(source / relative);
+            if (DestinationKind(destination, relative) != EntryKind::Directory ||
+                Fingerprint(destination / relative) != manifest) {
+                throw std::runtime_error("Save archive verification failed: " +
+                                         DisplayPath(relative).toStdString());
+            }
+            verified.push_back({relative, std::move(manifest)});
+        }
+        return true;
+    } catch (const std::exception& exception) {
+        verified.clear();
+        error = QString::fromUtf8(exception.what());
+        return false;
+    }
+}
+
+// Only call after the destination has become the committed save location.
+// Recheck all approved archives before deleting anything. Temporarily rename
+// each original within its own parent, then recheck the destination at its
+// final path before removing the renamed directory. This also catches ordinary
+// mount aliases without canonicalizing paths. Never delete installed content.
+inline bool DeleteVerifiedSDArchives(const QString& source_path, const QString& destination_path,
+                                    const std::vector<VerifiedArchive>& verified,
+                                    std::size_t& removed, QString& error) {
+    removed = 0;
+    try {
+        if (!QFileInfo(source_path).isAbsolute() || !QFileInfo(destination_path).isAbsolute() ||
+            RootsOverlap(source_path, destination_path)) {
+            throw std::runtime_error("Save cleanup requires separate absolute roots");
+        }
+        const auto source = NativePath(NormalizePath(source_path));
+        const auto destination = NativePath(NormalizePath(destination_path));
+        RequireDirectory(source);
+        RequireDirectory(destination);
+        const auto check = [&](const VerifiedArchive& archive) {
+            if (DestinationKind(source, archive.relative) != EntryKind::Directory ||
+                DestinationKind(destination, archive.relative) != EntryKind::Directory ||
+                Fingerprint(source / archive.relative) != archive.manifest ||
+                Fingerprint(destination / archive.relative) != archive.manifest) {
+                throw std::runtime_error("Save archive changed since verification: " +
+                                         DisplayPath(archive.relative).toStdString());
+            }
+        };
+        for (const auto& archive : verified)
+            check(archive);
+
+        for (const auto& archive : verified) {
+            check(archive);
+            const auto original = source / archive.relative;
+            const auto target = destination / archive.relative;
+            QTemporaryDir staging(QDir(DisplayPath(original.parent_path())).filePath(
+                QStringLiteral(".azahar-save-cleanup-XXXXXX")));
+            if (!staging.isValid())
+                throw std::runtime_error("Could not create save cleanup staging directory");
+            const auto stage = NativePath(staging.path());
+            const auto staged = stage / "archive";
+            // Never allow QTemporaryDir to delete an original on an error.
+            staging.setAutoRemove(false);
+            try {
+                fs::rename(original, staged);
+            } catch (...) {
+                std::error_code ignored;
+                fs::remove(stage, ignored);
+                throw;
+            }
+            try {
+                if (Fingerprint(staged) != archive.manifest ||
+                    DestinationKind(destination, archive.relative) != EntryKind::Directory ||
+                    Fingerprint(target) != archive.manifest) {
+                    throw std::runtime_error("Destination did not survive original archive rename");
+                }
+            } catch (...) {
+                try {
+                    if (Kind(original) != EntryKind::Missing)
+                        throw std::runtime_error("Original archive path is occupied");
+                    fs::rename(staged, original);
+                    fs::remove(stage);
+                } catch (...) {
+                    throw std::runtime_error("Could not restore staged original; inspect " +
+                                             DisplayPath(stage).toStdString());
+                }
+                throw;
+            }
+            // After this point the verified destination is the active copy.
+            // If deletion fails, leave any staged remainder and report it.
+            try {
+                fs::remove_all(staged);
+                fs::remove(stage);
+            } catch (...) {
+                throw std::runtime_error("Cleanup incomplete; inspect " +
+                                         DisplayPath(stage).toStdString());
+            }
+            ++removed;
+        }
+        return true;
+    } catch (const std::exception& exception) {
+        error = QString::fromUtf8(exception.what());
+        return false;
+    }
+}
+
 } // namespace SaveStorage
