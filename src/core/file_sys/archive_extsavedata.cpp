@@ -201,7 +201,7 @@ std::string GetExtDataPathFromId(std::string_view mount_point, u64 extdata_id) {
     const u32 high = static_cast<u32>(extdata_id >> 32);
     const u32 low = static_cast<u32>(extdata_id & 0xFFFFFFFF);
 
-    return fmt::format("{}{:08x}/{:08x}/", GetExtDataContainerPath(mount_point, false), high, low);
+    return fmt::format("{}{:08X}/{:08X}/", GetExtDataContainerPath(mount_point, false), high, low);
 }
 
 Path ConstructExtDataBinaryPath(u32 media_type, u32 high, u32 low) {
@@ -329,24 +329,26 @@ Result ArchiveFactory_ExtSaveData::FormatAsExtData(const Path& path,
         // These folders are always created with the ExtSaveData
         std::string user_path = GetExtSaveDataPath(mount_point, corrected_path) + "user/";
         std::string boss_path = GetExtSaveDataPath(mount_point, corrected_path) + "boss/";
-        FileUtil::CreateFullPath(user_path);
-        FileUtil::CreateFullPath(boss_path);
+        if (!FileUtil::CreateFullPath(user_path) || !FileUtil::CreateFullPath(boss_path)) {
+            return ResultUnknown;
+        }
 
         // Write the format metadata
         std::string metadata_path = GetExtSaveDataPath(mount_point, corrected_path) + "metadata";
         FileUtil::IOFile file(metadata_path, "wb");
 
-        if (!file.IsOpen()) {
-            // TODO(Subv): Find the correct error code
+        if (!file.IsOpen() || file.WriteBytes(&format_info, sizeof(format_info)) !=
+                                  sizeof(format_info)) {
             return ResultUnknown;
         }
 
-        file.WriteBytes(&format_info, sizeof(format_info));
-
         if (icon.has_value()) {
-            FileUtil::IOFile icon_file(FileSys::GetExtSaveDataPath(GetMountPoint(), path) + "icon",
+            FileUtil::IOFile icon_file(GetExtSaveDataPath(mount_point, corrected_path) + "icon",
                                        "wb");
-            icon_file.WriteBytes(icon->data(), icon->size());
+            if (!icon_file.IsOpen() || icon_file.WriteBytes(icon->data(), icon->size()) !=
+                                           icon->size()) {
+                return ResultUnknown;
+            }
         }
         return ResultSuccess;
     }
