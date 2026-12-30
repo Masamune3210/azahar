@@ -35,14 +35,16 @@ inline QString DisplayPath(const fs::path& value) {
 #endif
 }
 
-inline QString CanonicalPath(const QString& value) {
-    return QDir::cleanPath(QDir::fromNativeSeparators(
-        DisplayPath(fs::weakly_canonical(NativePath(value)))));
+// Keep this purely lexical. Windows virtual filesystems (e.g. rclone/WinFsp)
+// can support normal file I/O but reject final-path/canonicalization queries.
+// Different mount aliases of the same storage must not be used as separate roots.
+inline QString NormalizePath(const QString& value) {
+    return QDir::cleanPath(QDir::fromNativeSeparators(value));
 }
 
 inline bool RootsOverlap(const QString& first, const QString& second) {
-    const auto a = CanonicalPath(first);
-    const auto b = CanonicalPath(second);
+    const auto a = NormalizePath(first);
+    const auto b = NormalizePath(second);
     const auto contains = [](const QString& parent, const QString& child) {
         // Conservatively reject case aliases even on a case-sensitive filesystem.
         return child.compare(parent, Qt::CaseInsensitive) == 0 ||
@@ -209,8 +211,8 @@ inline bool MigrateSDArchives(const QString& source_path, const QString& destina
             RootsOverlap(source_path, destination_path)) {
             throw std::runtime_error("Save migration requires separate, non-nested absolute roots");
         }
-        const auto source = NativePath(CanonicalPath(source_path));
-        const auto destination = NativePath(CanonicalPath(destination_path));
+        const auto source = NativePath(NormalizePath(source_path));
+        const auto destination = NativePath(NormalizePath(destination_path));
         // A never-initialized default SDMC may not exist yet. A previously
         // existing source must not disappear silently.
         if (Kind(source) == EntryKind::Missing && !source_required)
