@@ -46,7 +46,7 @@ inline bool RootsOverlap(const QString& first, const QString& second) {
     const auto contains = [](const QString& parent, const QString& child) {
         // Conservatively reject case aliases even on a case-sensitive filesystem.
         return child.compare(parent, Qt::CaseInsensitive) == 0 ||
-               child.startsWith(parent.endsWith('/') ? parent : parent + '/',
+               child.startsWith(parent.endsWith(QLatin1Char('/')) ? parent : parent + QLatin1Char('/'),
                                 Qt::CaseInsensitive);
     };
     return contains(a, b) || contains(b, a);
