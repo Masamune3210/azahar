@@ -156,31 +156,73 @@ bool WriteDirectoryOverrides(const QString& settings_path, const QJsonObject& ov
 constexpr auto pending_migration_key = "sdmc_saves_pending";
 
 bool CompleteSaveMigration(const QString& settings_path, QJsonObject& overrides,
-                           const QStringList& paths, QString& error) {
+                           QStringList& paths, QString& error) {
     const auto save = DirectoryValue(paths, FileUtil::UserPath::SDMCSaveDataDir);
     const auto key = QString::fromLatin1(pending_migration_key);
     if (save.isEmpty() && !overrides.contains(key))
         return true;
 
     QString sdmc, nand;
-    if (!ReadMediaRoots(DirectoryValue(paths, FileUtil::UserPath::ConfigDir), sdmc, nand, error) ||
-        !SaveStorage::ValidateRoots(save, sdmc, nand, error)) {
+    if (!ReadMediaRoots(DirectoryValue(paths, FileUtil::UserPath::ConfigDir), sdmc, nand, error))
         return false;
-    }
     if (!overrides.contains(key))
-        return true;
+        return SaveStorage::ValidateRoots(save, sdmc, nand, error);
 
     const auto pending = overrides.value(key).toObject();
     if (!pending.value(QStringLiteral("source")).isString() ||
         !pending.value(QStringLiteral("destination")).isString() ||
+        !pending.value(QStringLiteral("source_override")).isString() ||
         !pending.value(QStringLiteral("source_required")).isBool()) {
         error = QObject::tr("Invalid pending SD save migration in %1.").arg(settings_path);
         return false;
     }
     const auto source = pending.value(QStringLiteral("source")).toString();
     const auto destination = pending.value(QStringLiteral("destination")).toString();
+    const auto source_override = pending.value(QStringLiteral("source_override")).toString();
+    const bool source_required = pending.value(QStringLiteral("source_required")).toBool();
     const auto target = save.isEmpty() ? sdmc : save;
+
+    const auto choice = QMessageBox::question(
+        nullptr, QObject::tr("Migrate SD Saves"),
+        QObject::tr("Azahar will copy saves and extdata from:\n%1\n\nto:\n%2\n\n"
+                    "Close all other Azahar instances before continuing. Original files will "
+                    "be retained and conflicting saves will not be overwritten.\n\n"
+                    "Yes: migrate now. No: postpone and exit. Discard: cancel this migration "
+                    "and restore the original save location.")
+            .arg(source, destination),
+        QMessageBox::Yes | QMessageBox::No | QMessageBox::Discard, QMessageBox::No);
+
     try {
+        if (choice == QMessageBox::Discard) {
+            const auto original = source_override.isEmpty() ? sdmc : source_override;
+            if (SaveStorage::CanonicalPath(original) != SaveStorage::CanonicalPath(source) ||
+                (source_required && !QFileInfo(original).isDir())) {
+                error = QObject::tr("The original save location is unavailable or the media "
+                                    "directory changed. Restore it before cancelling migration.");
+                return false;
+            }
+            if (!SaveStorage::ValidateRoots(source_override, sdmc, nand, error))
+                return false;
+
+            const auto save_key = QStringLiteral("sdmc_saves");
+            if (source_override.isEmpty())
+                overrides.remove(save_key);
+            else
+                overrides.insert(save_key, source_override);
+            overrides.remove(key);
+            if (!WriteDirectoryOverrides(settings_path, overrides, error))
+                return false;
+            for (std::size_t i = 0; i < QtConfig::directories.size(); ++i) {
+                if (QtConfig::directories[i].path == FileUtil::UserPath::SDMCSaveDataDir)
+                    paths[static_cast<qsizetype>(i)] = source_override;
+            }
+            return true;
+        }
+        if (choice != QMessageBox::Yes) {
+            error = QObject::tr("Save migration was postponed. No emulation will start until it "
+                                "has completed or is cancelled.");
+            return false;
+        }
         if (SaveStorage::CanonicalPath(destination) != SaveStorage::CanonicalPath(target)) {
             error = QObject::tr("The save migration target changed. Restore the intended media "
                                 "directory configuration before retrying.");
@@ -190,21 +232,11 @@ bool CompleteSaveMigration(const QString& settings_path, QJsonObject& overrides,
         error = QString::fromUtf8(exception.what());
         return false;
     }
-    if (QMessageBox::question(
-            nullptr, QObject::tr("Migrate SD Saves"),
-            QObject::tr("Azahar will copy saves and extdata from:\n%1\n\nto:\n%2\n\n"
-                        "Close all other Azahar instances before continuing. Original files "
-                        "will be retained and conflicting saves will not be overwritten.")
-                .arg(source, destination),
-            QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
-        error = QObject::tr("Save migration was postponed. No emulation will start until it "
-                            "has completed.");
+    if (!SaveStorage::ValidateRoots(save, sdmc, nand, error))
         return false;
-    }
-    if (!SaveStorage::MigrateSDArchives(
-            source, destination, pending.value(QStringLiteral("source_required")).toBool(), error)) {
-        error += QObject::tr("\n\nOriginal saves were retained. Resolve the conflict or "
-                             "storage error and restart Azahar to retry.");
+    if (!SaveStorage::MigrateSDArchives(source, destination, source_required, error)) {
+        error += QObject::tr("\n\nOriginal saves were retained. Resolve the conflict or storage "
+                             "error and restart Azahar to retry, or discard the pending migration.");
         return false;
     }
 
@@ -260,7 +292,10 @@ bool QtConfig::InitializeConfigDirectory(QString& error) {
         }
         const QString path =
             overrides.contains(key) ? overrides.value(key).toString() : default_path;
-        if (overrides.contains(key) && !ValidateDirectory(info, path, error, true)) {
+        const bool pending_save = info.path == FileUtil::UserPath::SDMCSaveDataDir &&
+                                  overrides.contains(QString::fromLatin1(pending_migration_key));
+        if (overrides.contains(key) && !pending_save &&
+            !ValidateDirectory(info, path, error, true)) {
             error +=
                 QObject::tr("\n\nRestore the directory or edit the directory settings file: %1")
                     .arg(QFileInfo::exists(settings_path) ? settings_path : legacy_path);
@@ -348,6 +383,7 @@ bool QtConfig::SetConfiguredDirectories(const QStringList& paths, QString& error
         QJsonObject pending;
         pending.insert(QStringLiteral("source"), source);
         pending.insert(QStringLiteral("destination"), destination);
+        pending.insert(QStringLiteral("source_override"), active_save);
         pending.insert(QStringLiteral("source_required"),
                        !active_save.isEmpty() || QFileInfo(source).exists());
         overrides.insert(QString::fromLatin1(pending_migration_key), pending);
