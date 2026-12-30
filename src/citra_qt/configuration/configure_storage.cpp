@@ -32,7 +32,11 @@ ConfigureStorage::ConfigureStorage(bool is_powered_on_, QWidget* parent)
     connect(ui->change_config_dir, &QPushButton::clicked, this, [this]() {
         const int index = ui->directory_type->currentIndex();
         const QString path = QFileDialog::getExistingDirectory(
-            this, tr("Select Directory"), directories.at(index), QFileDialog::ShowDirsOnly);
+            this, tr("Select Directory"),
+            directories.at(index).isEmpty()
+                ? QString::fromStdString(FileUtil::GetUserPath(FileUtil::UserPath::SDMCDir))
+                : directories.at(index),
+            QFileDialog::ShowDirsOnly);
         if (!path.isEmpty()) {
             directories[index] = QDir::cleanPath(path);
             UpdateDirectoryDisplay();
@@ -96,7 +100,8 @@ ConfigureStorage::~ConfigureStorage() = default;
 void ConfigureStorage::UpdateDirectoryDisplay() {
     const int directory_index = ui->directory_type->currentIndex();
     const QString directory = directories.at(directory_index);
-    ui->config_dir_path->setText(QDir::cleanPath(directory));
+    ui->config_dir_path->setText(directory.isEmpty() ? tr("Default (SDMC)")
+                                                   : QDir::cleanPath(directory));
     ui->open_config_dir->setEnabled(QFileInfo(directory).isDir());
 }
 
