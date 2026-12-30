@@ -195,7 +195,7 @@ bool CompleteSaveMigration(const QString& settings_path, QJsonObject& overrides,
     try {
         if (choice == QMessageBox::Discard) {
             const auto original = source_override.isEmpty() ? sdmc : source_override;
-            if (SaveStorage::CanonicalPath(original) != SaveStorage::CanonicalPath(source) ||
+            if (SaveStorage::NormalizePath(original) != SaveStorage::NormalizePath(source) ||
                 (source_required && !QFileInfo(original).isDir())) {
                 error = QObject::tr("The original save location is unavailable or the media "
                                     "directory changed. Restore it before cancelling migration.");
@@ -223,7 +223,7 @@ bool CompleteSaveMigration(const QString& settings_path, QJsonObject& overrides,
                                 "has completed or is cancelled.");
             return false;
         }
-        if (SaveStorage::CanonicalPath(destination) != SaveStorage::CanonicalPath(target)) {
+        if (SaveStorage::NormalizePath(destination) != SaveStorage::NormalizePath(target)) {
             error = QObject::tr("The save migration target changed. Restore the intended media "
                                 "directory configuration before retrying.");
             return false;
