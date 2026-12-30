@@ -63,7 +63,7 @@
            <item>
             <widget class="QLabel" name="config_directory_note">
              <property name="text">
-              <string>Restart required. Copy each directory's contents to its new location; files are not moved automatically. The configuration directory must contain qt-config.ini.</string>
+              <string>Restart required. SD saves and extdata are copied and verified on restart. Other directories must be copied manually; the configuration directory must contain qt-config.ini.</string>
              </property>
              <property name="wordWrap">
               <bool>true</bool>
