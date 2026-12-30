@@ -239,6 +239,9 @@ void SetCurrentRomPath(const std::string& path);
 // Update the Global Path with the new value
 void UpdateUserPath(UserPath path, const std::string& filename);
 
+// Restore the configured default, even when it has not been created yet.
+void ResetUserPath(UserPath path);
+
 #ifdef __APPLE__
 [[nodiscard]] std::optional<std::string> GetBundleDirectory();
 #endif
