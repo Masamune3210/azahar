@@ -17,6 +17,7 @@
 #include <QVariant>
 #include <QVector>
 #include "citra_qt/configuration/config.h"
+#include "citra_qt/configuration/save_storage_migration.h"
 #include "citra_qt/setting_qkeys.h"
 #include "common/file_util.h"
 #include "common/logging/log.h"
@@ -88,6 +89,128 @@ bool ValidateDirectory(const QtConfig::DirectoryInfo& info, const QString& direc
     }
     return true;
 }
+QString DirectoryValue(const QStringList& paths, FileUtil::UserPath type) {
+    for (std::size_t i = 0; i < QtConfig::directories.size(); ++i) {
+        if (QtConfig::directories[i].path == type)
+            return paths.at(static_cast<qsizetype>(i));
+    }
+    return {};
+}
+
+QString ActiveDirectory(FileUtil::UserPath type) {
+    return QString::fromStdString(FileUtil::GetUserPath(type));
+}
+
+// Read only the media roots from the selected global config. This runs before
+// the frontend creates QtConfig, and mirrors ReadDataStorageValues' default rules.
+bool ReadMediaRoots(const QString& config_directory, QString& sdmc, QString& nand,
+                    QString& error) {
+    sdmc = QString::fromStdString(FileUtil::GetDefaultUserPath(FileUtil::UserPath::SDMCDir));
+    nand = QString::fromStdString(FileUtil::GetDefaultUserPath(FileUtil::UserPath::NANDDir));
+    QSettings settings(QDir(config_directory).filePath(QStringLiteral("qt-config.ini")),
+                       QSettings::IniFormat);
+    settings.beginGroup(QStringLiteral("Data Storage"));
+    const auto read = [&](const QString& key, const QVariant& fallback) {
+        return settings.value(key + QStringLiteral("/default"), false).toBool()
+                   ? fallback
+                   : settings.value(key, fallback);
+    };
+    if (read(QString::fromStdString(Settings::values.use_custom_storage.GetLabel()),
+             Settings::values.use_custom_storage.GetDefault()).toBool()) {
+        const auto configured_sdmc = read(Settings::QKeys::sdmc_directory, QString{}).toString();
+        const auto configured_nand = read(Settings::QKeys::nand_directory, QString{}).toString();
+        if (!configured_sdmc.isEmpty())
+            sdmc = configured_sdmc;
+        if (!configured_nand.isEmpty())
+            nand = configured_nand;
+        for (const auto& path : {configured_sdmc, configured_nand}) {
+            if (!path.isEmpty() && (!QFileInfo(path).isAbsolute() || !QFileInfo(path).isDir())) {
+                error = QObject::tr("A configured media directory is unavailable: %1").arg(path);
+                return false;
+            }
+        }
+    }
+    if (settings.status() != QSettings::NoError) {
+        error = QObject::tr("Unable to read media directory settings.");
+        return false;
+    }
+    return true;
+}
+
+bool WriteDirectoryOverrides(const QString& settings_path, const QJsonObject& overrides,
+                             QString& error) {
+    if (!QDir().mkpath(QFileInfo(settings_path).absolutePath())) {
+        error = QObject::tr("Unable to create the directory for %1.").arg(settings_path);
+        return false;
+    }
+    QSaveFile file(settings_path);
+    const QByteArray data = QJsonDocument(overrides).toJson();
+    if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
+        error = QObject::tr("Unable to save directory settings %1: %2")
+                    .arg(settings_path, file.errorString());
+        return false;
+    }
+    return true;
+}
+
+constexpr auto pending_migration_key = "sdmc_saves_pending";
+
+bool CompleteSaveMigration(const QString& settings_path, QJsonObject& overrides,
+                           const QStringList& paths, QString& error) {
+    const auto save = DirectoryValue(paths, FileUtil::UserPath::SDMCSaveDataDir);
+    const auto key = QString::fromLatin1(pending_migration_key);
+    if (save.isEmpty() && !overrides.contains(key))
+        return true;
+
+    QString sdmc, nand;
+    if (!ReadMediaRoots(DirectoryValue(paths, FileUtil::UserPath::ConfigDir), sdmc, nand, error) ||
+        !SaveStorage::ValidateRoots(save, sdmc, nand, error)) {
+        return false;
+    }
+    if (!overrides.contains(key))
+        return true;
+
+    const auto pending = overrides.value(key).toObject();
+    if (!pending.value(QStringLiteral("source")).isString() ||
+        !pending.value(QStringLiteral("destination")).isString() ||
+        !pending.value(QStringLiteral("source_required")).isBool()) {
+        error = QObject::tr("Invalid pending SD save migration in %1.").arg(settings_path);
+        return false;
+    }
+    const auto source = pending.value(QStringLiteral("source")).toString();
+    const auto destination = pending.value(QStringLiteral("destination")).toString();
+    const auto target = save.isEmpty() ? sdmc : save;
+    try {
+        if (SaveStorage::CanonicalPath(destination) != SaveStorage::CanonicalPath(target)) {
+            error = QObject::tr("The save migration target changed. Restore the intended media "
+                                "directory configuration before retrying.");
+            return false;
+        }
+    } catch (const std::exception& exception) {
+        error = QString::fromUtf8(exception.what());
+        return false;
+    }
+    if (QMessageBox::question(
+            nullptr, QObject::tr("Migrate SD Saves"),
+            QObject::tr("Azahar will copy saves and extdata from:\n%1\n\nto:\n%2\n\n"
+                        "Close all other Azahar instances before continuing. Original files "
+                        "will be retained and conflicting saves will not be overwritten.")
+                .arg(source, destination),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
+        error = QObject::tr("Save migration was postponed. No emulation will start until it "
+                            "has completed.");
+        return false;
+    }
+    if (!SaveStorage::MigrateSDArchives(
+            source, destination, pending.value(QStringLiteral("source_required")).toBool(), error)) {
+        error += QObject::tr("\n\nOriginal saves were retained. Resolve the conflict or "
+                             "storage error and restart Azahar to retry.");
+        return false;
+    }
+
+    overrides.remove(key);
+    return WriteDirectoryOverrides(settings_path, overrides, error);
+}
 } // namespace
 
 bool QtConfig::InitializeConfigDirectory(QString& error) {
@@ -156,6 +279,9 @@ bool QtConfig::InitializeConfigDirectory(QString& error) {
         }
         paths.append(path);
     }
+    if (!CompleteSaveMigration(settings_path, overrides, paths, error))
+        return false;
+
     for (std::size_t i = 0; i < directories.size(); ++i) {
         if (overrides.contains(QString::fromLatin1(directories[i].key))) {
             FileUtil::UpdateUserPath(directories[i].path,
@@ -194,20 +320,56 @@ bool QtConfig::SetConfiguredDirectories(const QStringList& paths, QString& error
             overrides.insert(QString::fromLatin1(info.key), path);
         }
     }
+    const auto save = DirectoryValue(paths, FileUtil::UserPath::SDMCSaveDataDir);
+    const auto active_save = ActiveDirectory(FileUtil::UserPath::SDMCSaveDataDir);
+    const auto sdmc = ActiveDirectory(FileUtil::UserPath::SDMCDir);
+    const auto nand = ActiveDirectory(FileUtil::UserPath::NANDDir);
+    if (!SaveStorage::ValidateRoots(save, sdmc, nand, error))
+        return false;
+
+    if (NormalizeDirectory(save) != NormalizeDirectory(active_save)) {
+        if (NormalizeDirectory(DirectoryValue(paths, FileUtil::UserPath::ConfigDir)) !=
+            NormalizeDirectory(ActiveDirectory(FileUtil::UserPath::ConfigDir))) {
+            error = QObject::tr("Change the configuration directory and save storage in "
+                                "separate restarts.");
+            return false;
+        }
+        const auto source = active_save.isEmpty() ? sdmc : active_save;
+        const auto destination = save.isEmpty() ? sdmc : save;
+        try {
+            if (SaveStorage::RootsOverlap(source, destination)) {
+                error = QObject::tr("Save migration requires separate, non-nested storage roots.");
+                return false;
+            }
+        } catch (const std::exception& exception) {
+            error = QString::fromUtf8(exception.what());
+            return false;
+        }
+        QJsonObject pending;
+        pending.insert(QStringLiteral("source"), source);
+        pending.insert(QStringLiteral("destination"), destination);
+        pending.insert(QStringLiteral("source_required"),
+                       !active_save.isEmpty() || QFileInfo(source).exists());
+        overrides.insert(QString::fromLatin1(pending_migration_key), pending);
+    }
+
     const QString settings_path = DirectorySettingsPath(QStringLiteral("user-directories.json"));
-    if (!QDir().mkpath(QFileInfo(settings_path).absolutePath())) {
-        error = QObject::tr("Unable to create the directory for %1.").arg(settings_path);
+    if (!WriteDirectoryOverrides(settings_path, overrides, error))
         return false;
-    }
-    QSaveFile file(settings_path);
-    const QByteArray data = QJsonDocument(overrides).toJson();
-    if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
-        error = QObject::tr("Unable to save directory settings %1: %2")
-                    .arg(settings_path, file.errorString());
-        return false;
-    }
     configured_directories = paths;
     return true;
+}
+
+bool QtConfig::ValidateActiveSaveStorage(QString& error) {
+    if (NormalizeDirectory(DirectoryValue(configured_directories,
+                                          FileUtil::UserPath::SDMCSaveDataDir)) !=
+        NormalizeDirectory(ActiveDirectory(FileUtil::UserPath::SDMCSaveDataDir))) {
+        error = QObject::tr("Restart Azahar to complete the pending SD save migration.");
+        return false;
+    }
+    return SaveStorage::ValidateRoots(ActiveDirectory(FileUtil::UserPath::SDMCSaveDataDir),
+                                      ActiveDirectory(FileUtil::UserPath::SDMCDir),
+                                      ActiveDirectory(FileUtil::UserPath::NANDDir), error);
 }
 
 QStringList QtConfig::GetConfiguredDirectories() {
