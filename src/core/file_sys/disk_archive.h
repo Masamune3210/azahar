@@ -59,6 +59,7 @@ private:
 class DiskDirectory : public DirectoryBackend {
 public:
     explicit DiskDirectory(const std::string& path);
+    explicit DiskDirectory(std::vector<FileUtil::FSTEntry> entries);
 
     ~DiskDirectory() override {
         Close();
