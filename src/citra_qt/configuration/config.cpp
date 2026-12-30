@@ -910,6 +910,8 @@ void QtConfig::ReadDataStorageValues() {
     const std::string sdmc_dir =
         ReadSetting(Settings::QKeys::sdmc_directory, QStringLiteral("")).toString().toStdString();
 
+    FileUtil::ResetUserPath(FileUtil::UserPath::NANDDir);
+    FileUtil::ResetUserPath(FileUtil::UserPath::SDMCDir);
     if (Settings::values.use_custom_storage) {
         FileUtil::UpdateUserPath(FileUtil::UserPath::NANDDir, nand_dir);
         FileUtil::UpdateUserPath(FileUtil::UserPath::SDMCDir, sdmc_dir);
