@@ -34,6 +34,11 @@ add_executable(tests
     audio_core/merryhime_3ds_audio/audio_test_biquad_filter.cpp
 )
 
+if (ENABLE_QT)
+    target_sources(tests PRIVATE frontend/save_storage_migration.cpp)
+    target_link_libraries(tests PRIVATE Qt6::Core)
+endif()
+
 create_target_directory_groups(tests)
 
 if (BSD STREQUAL "NetBSD")
