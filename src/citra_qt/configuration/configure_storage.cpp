@@ -168,10 +168,10 @@ bool ConfigureStorage::ApplyDirectories() {
         }
         if (QMessageBox::question(
                 this, tr("Change Save Storage"),
-                tr("Existing saves and extdata are not moved automatically. Before starting a "
-                   "game after restarting Azahar, close Azahar and copy the complete save "
-                   "archives to the new location. Never overwrite a different save. "
-                   "The active save location remains unchanged until restart. Continue?"),
+                tr("On the next launch, Azahar will copy and verify the existing SD saves and "
+                   "extdata before starting any game. Original saves will be retained, and "
+                   "conflicting destinations will stop migration. The active save location "
+                   "remains unchanged until restart. Continue?"),
                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
             return false;
         }
@@ -180,9 +180,9 @@ bool ConfigureStorage::ApplyDirectories() {
 
     if (QMessageBox::question(
             this, tr("Change User Data Directories"),
-            tr("The selected directories will be used after restarting Azahar. Files are not "
-               "copied or moved, and changes made in this session remain in the current "
-               "directories. Continue?"),
+            tr("The selected directories will be used after restarting Azahar. Only a "
+               "scheduled SD save migration copies files; other directories are not "
+               "automatically copied or moved. Continue?"),
             QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
         return false;
     }
