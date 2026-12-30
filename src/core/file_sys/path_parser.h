@@ -37,6 +37,11 @@ public:
         return is_root;
     }
 
+    // Validated path components; callers must still resolve '..' against directories.
+    const std::vector<std::string>& GetComponents() const {
+        return path_sequence;
+    }
+
     enum HostStatus {
         InvalidMountPoint,
         PathNotFound,   // "/a/b/c" when "a" doesn't exist
