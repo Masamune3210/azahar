@@ -94,3 +94,13 @@ TEST_CASE("Native SD save migration fails closed on missing previous source",
     REQUIRE_FALSE(SaveStorage::MigrateSDArchives(missing, destination, true, error));
     REQUIRE(SaveStorage::MigrateSDArchives(missing, destination, false, error));
 }
+
+TEST_CASE("SD storage path comparisons need no filesystem canonicalization",
+          "[frontend][storage]") {
+    // These paths need not exist or even belong to a mounted drive.
+    const auto root = QStringLiteral("X:/unmounted/SDMC");
+    REQUIRE(SaveStorage::RootsOverlap(root, QStringLiteral("x:/unmounted/sdmc/./title")));
+    REQUIRE(SaveStorage::RootsOverlap(root, QStringLiteral("X:/unmounted/temp/../SDMC/")));
+    REQUIRE_FALSE(SaveStorage::RootsOverlap(root, QStringLiteral("X:/unmounted/sdmc-saves")));
+    REQUIRE_FALSE(SaveStorage::RootsOverlap(root, QStringLiteral("Y:/unmounted/SDMC")));
+}
