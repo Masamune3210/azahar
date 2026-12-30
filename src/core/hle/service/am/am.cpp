@@ -2841,19 +2841,10 @@ void Module::Interface::DeleteUserProgram(Kernel::HLERequestContext& ctx) {
         return;
     }
     LOG_INFO(Service_AM, "Deleting title 0x{:016x}", title_id);
-    std::string path = GetTitlePath(media_type, title_id);
-    if (!FileUtil::Exists(path)) {
-        rb.Push(Result(ErrorDescription::NotFound, ErrorModule::AM, ErrorSummary::InvalidState,
-                       ErrorLevel::Permanent));
-        LOG_ERROR(Service_AM, "Title not found");
-        return;
-    }
-    bool success = FileUtil::DeleteDirRecursively(path);
-    Common::DirectoryCache::Instance().Invalidate(path + "content/");
+    // Match frontend uninstallation: remove installed content, not the save archive.
+    const auto result = UninstallProgram(media_type, title_id);
     am->ScanForAllTitles();
-    rb.Push(ResultSuccess);
-    if (!success)
-        LOG_ERROR(Service_AM, "FileUtil::DeleteDirRecursively unexpectedly failed");
+    rb.Push(result);
 }
 
 void Module::Interface::GetProductCode(Kernel::HLERequestContext& ctx) {
