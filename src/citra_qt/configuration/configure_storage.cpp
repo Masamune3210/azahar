@@ -140,10 +140,8 @@ void ConfigureStorage::ApplyConfiguration() {
     Settings::values.async_fs_operations = ui->async_fs_operations->isChecked();
 
     if (!Settings::values.use_custom_storage) {
-        FileUtil::UpdateUserPath(FileUtil::UserPath::NANDDir,
-                                 GetDefaultUserPath(FileUtil::UserPath::NANDDir));
-        FileUtil::UpdateUserPath(FileUtil::UserPath::SDMCDir,
-                                 GetDefaultUserPath(FileUtil::UserPath::SDMCDir));
+        FileUtil::ResetUserPath(FileUtil::UserPath::NANDDir);
+        FileUtil::ResetUserPath(FileUtil::UserPath::SDMCDir);
     }
 }
 
