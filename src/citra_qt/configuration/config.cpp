@@ -186,7 +186,7 @@ bool CompleteSaveMigration(const QString& settings_path, QJsonObject& overrides,
         nullptr, QObject::tr("Migrate SD Saves"),
         QObject::tr("Azahar will copy saves and extdata from:\n%1\n\nto:\n%2\n\n"
                     "Close all other Azahar instances before continuing. Original files will "
-                    "be retained and conflicting saves will not be overwritten.\n\n"
+                    "be retained unless you explicitly choose cleanup after verification. Conflicting saves will not be overwritten.\n\n"
                     "Yes: migrate now. No: postpone and exit. Discard: cancel this migration "
                     "and restore the original save location.")
             .arg(source, destination),
@@ -240,8 +240,65 @@ bool CompleteSaveMigration(const QString& settings_path, QJsonObject& overrides,
         return false;
     }
 
+    std::vector<SaveStorage::VerifiedArchive> verified;
+    if (!SaveStorage::VerifySDArchives(source, destination, source_required, verified, error)) {
+        error += QObject::tr("\n\nFinal save verification failed. Original saves were retained.");
+        return false;
+    }
+
+    // Commit the new active root before offering any destructive cleanup.
+    // Cancellation or a crash after this point must not restore a cleaned root.
     overrides.remove(key);
-    return WriteDirectoryOverrides(settings_path, overrides, error);
+    if (!WriteDirectoryOverrides(settings_path, overrides, error))
+        return false;
+
+    if (verified.empty())
+        return true;
+
+    std::size_t files = 0;
+    for (const auto& archive : verified) {
+        for (const auto& entry : archive.manifest) {
+            if (!entry.second.isEmpty())
+                ++files;
+        }
+    }
+    if (QMessageBox::question(
+            nullptr, QObject::tr("SD Save Migration Verified"),
+            QObject::tr("Successfully verified %1 save/extdata archives (%2 files) using "
+                        "SHA-256. All file contents and directory entries match.\n\n"
+                        "New save location:\n%3\n\n"
+                        "Delete the verified original archives from:\n%4\n\n"
+                        "Installed games and unrelated SD files will not be deleted. "
+                        "Choose No to keep the originals as a backup. Do not proceed if "
+                        "the two paths are aliases of the same storage.")
+                .arg(static_cast<qulonglong>(verified.size()))
+                .arg(static_cast<qulonglong>(files))
+                .arg(destination, source),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
+        return true;
+    }
+
+    std::size_t removed = 0;
+    QString cleanup_error;
+    if (!SaveStorage::DeleteVerifiedSDArchives(source, destination, verified, removed,
+                                               cleanup_error)) {
+        QMessageBox::warning(
+            nullptr, QObject::tr("SD Save Cleanup Incomplete"),
+            QObject::tr("The new save location is active. Removed %1 of %2 verified original "
+                        "archives. Cleanup stopped:\n%3\n\n"
+                        "Do not delete any remaining originals or staged files until you "
+                        "have checked the destination.")
+                .arg(static_cast<qulonglong>(removed))
+                .arg(static_cast<qulonglong>(verified.size()))
+                .arg(cleanup_error));
+        return true;
+    }
+    QMessageBox::information(
+        nullptr, QObject::tr("SD Save Cleanup Complete"),
+        QObject::tr("Removed %1 verified original save/extdata archives. Your installed "
+                    "games and other SD files were left untouched.")
+            .arg(static_cast<qulonglong>(removed)));
+    return true;
 }
 } // namespace
 
