@@ -193,7 +193,8 @@ std::string GetExtDataContainerPath(std::string_view mount_point, bool shared) {
     if (shared) {
         return fmt::format("{}data/{}/extdata/", mount_point, SYSTEM_ID);
     }
-    return fmt::format("{}Nintendo 3DS/{}/{}/extdata/", mount_point, SYSTEM_ID, SDCARD_ID);
+    return fmt::format("{}Nintendo 3DS/{}/{}/extdata/",
+                       FileUtil::ResolveSDSaveDataRoot(mount_point), SYSTEM_ID, SDCARD_ID);
 }
 
 std::string GetExtDataPathFromId(std::string_view mount_point, u64 extdata_id) {
