@@ -18,7 +18,7 @@ AM_APP::AM_APP(std::shared_ptr<Module> am) : Module::Interface(std::move(am), "a
         {0x1006, &AM_APP::GetNumDataTitleTickets, "GetNumDataTitleTickets"},
         {0x1007, &AM_APP::ListDataTitleTicketInfos, "ListDataTitleTicketInfos"},
         {0x1008, &AM_APP::GetItemRights, "GetItemRights"},
-        {0x1009, nullptr, "IsDataTitleInUse"},
+        {0x1009, &AM_APP::IsDataTitleInUse, "IsDataTitleInUse"},
         {0x100A, &AM_APP::IsExternalTitleDatabaseInitialized, "IsExternalTitleDatabaseInitialized"},
         {0x100B, nullptr, "GetNumExistingContentInfos"},
         {0x100C, nullptr, "ListExistingContentInfos"},

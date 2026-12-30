@@ -63,7 +63,7 @@ AM_SYS::AM_SYS(std::shared_ptr<Module> am) : Module::Interface(std::move(am), "a
         {0x1006, &AM_SYS::GetNumDataTitleTickets, "GetNumDataTitleTickets"},
         {0x1007, &AM_SYS::ListDataTitleTicketInfos, "ListDataTitleTicketInfos"},
         {0x1008, &AM_SYS::GetItemRights, "GetItemRights"},
-        {0x1009, nullptr, "IsDataTitleInUse"},
+        {0x1009, &AM_SYS::IsDataTitleInUse, "IsDataTitleInUse"},
         {0x100A, &AM_SYS::IsExternalTitleDatabaseInitialized, "IsExternalTitleDatabaseInitialized"},
         {0x100B, nullptr, "GetNumExistingContentInfos"},
         {0x100C, nullptr, "ListExistingContentInfos"},

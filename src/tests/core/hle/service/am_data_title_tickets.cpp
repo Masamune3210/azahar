@@ -54,6 +54,58 @@ TEST_CASE("AM data ticket count rejects other title categories", "[core][am]") {
     }
 }
 
+TEST_CASE("AM DLC use approximates running parent titles", "[core][am]") {
+    Core::Timing timing(1, 100);
+    Core::System system;
+    Memory::MemorySystem memory{system};
+    Kernel::KernelSystem kernel(memory, timing, [] {}, Kernel::MemoryMode::NewProd, 1);
+    const auto caller = kernel.CreateProcess(kernel.CreateCodeSet("caller", 0));
+    const auto home = kernel.CreateProcess(kernel.CreateCodeSet("home", 0x0004003000008F02ULL));
+    const auto game = kernel.CreateProcess(kernel.CreateCodeSet("game", 0x0004000020153500ULL));
+    const auto module = kernel.CreateProcess(kernel.CreateCodeSet("module", 0x0004013000008F02ULL));
+    home->status = Kernel::ProcessStatus::Running;
+    game->status = Kernel::ProcessStatus::Running;
+    module->status = Kernel::ProcessStatus::Running;
+
+    const std::array<std::shared_ptr<Service::AM::Module::Interface>, 2> services{
+        std::make_shared<Service::AM::AM_APP>(nullptr),
+        std::make_shared<Service::AM::AM_SYS>(nullptr),
+    };
+    for (const auto& service : services) {
+        const auto check = [&](u32 media_type, u64 title_id, u32 expected_result,
+                               u32 expected_use) {
+            auto [server, client] = kernel.CreateSessionPair();
+            Kernel::HLERequestContext ctx(kernel, std::move(server), nullptr);
+            const u32_le request[]{IPC::MakeHeader(0x1009, 3, 0), media_type,
+                                   static_cast<u32>(title_id), static_cast<u32>(title_id >> 32)};
+            REQUIRE(ctx.PopulateFromIncomingCommandBuffer(request, caller) == ResultSuccess);
+            service->HandleSyncRequest(ctx);
+            std::array<u32_le, IPC::COMMAND_BUFFER_LENGTH> response{};
+            REQUIRE(ctx.WriteToOutgoingCommandBuffer(response.data(), *caller) == ResultSuccess);
+            CHECK(response[0] == IPC::MakeHeader(0x1009, 2, 0));
+            CHECK(response[1] == expected_result);
+            CHECK(response[2] == expected_use);
+        };
+
+        check(1, 0x0004008C00008F08ULL, 0, 1);
+        check(1, 0x0004008C00153500ULL, 0, 1);
+        check(0x101, 0x0004008C00153500ULL, 0, 1);
+        check(1, 0x0004008C00153600ULL, 0, 0);
+        check(1, 0x0004000D00153500ULL, 0xE0E0803C, 0);
+        check(3, 0x0004008C00153500ULL,
+              Result(ErrorDescription::InvalidEnumValue, ErrorModule::AM,
+                     ErrorSummary::InvalidArgument, ErrorLevel::Usage)
+                  .raw,
+              0);
+        home->status = Kernel::ProcessStatus::Exited;
+        check(1, 0x0004008C00008F08ULL, 0, 0);
+        home->status = Kernel::ProcessStatus::Running;
+        game->status = Kernel::ProcessStatus::Created;
+        check(1, 0x0004008C00153500ULL, 0, 0);
+        game->status = Kernel::ProcessStatus::Running;
+    }
+}
+
 TEST_CASE("AM limited resource rights paging", "[core][am]") {
     std::array<u8, 88> index{};
     index[1] = 1;

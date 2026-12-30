@@ -37,6 +37,7 @@
 #include "core/hle/ipc_helpers.h"
 #include "core/hle/kernel/client_session.h"
 #include "core/hle/kernel/errors.h"
+#include "core/hle/kernel/kernel.h"
 #include "core/hle/kernel/process.h"
 #include "core/hle/kernel/server_session.h"
 #include "core/hle/kernel/session.h"
@@ -3152,6 +3153,44 @@ void Module::Interface::GetPatchTitleInfos(Kernel::HLERequestContext& ctx) {
             },
             true);
     }
+}
+
+void Module::Interface::IsDataTitleInUse(Kernel::HLERequestContext& ctx) {
+    IPC::RequestParser rp(ctx);
+    const auto media_type = static_cast<FS::MediaType>(rp.Pop<u8>());
+    const u64 title_id = rp.Pop<u64>();
+
+    Result result = ResultSuccess;
+    bool in_use = false;
+    if (static_cast<u32>(title_id >> 32) != TID_HIGH_DLC) {
+        LOG_ERROR(Service_AM, "Invalid DLC title ID {:016X}", title_id);
+        result = Result(60, ErrorModule::AM, ErrorSummary::InvalidArgument, ErrorLevel::Usage);
+    } else if (static_cast<u32>(media_type) >= static_cast<u32>(FS::MediaType::Count)) {
+        LOG_ERROR(Service_AM, "Invalid media type {}", media_type);
+        result = ResultInvalidMediaType;
+    } else {
+        constexpr u64 unique_id_mask = 0x0FFFFF00ULL;
+        for (const auto& process : ctx.Kernel().GetProcessList()) {
+            if (!process || process->status != Kernel::ProcessStatus::Running ||
+                !process->codeset) {
+                continue;
+            }
+            const u64 program_id = process->codeset->program_id;
+            const u32 category = static_cast<u32>(program_id >> 32);
+            if ((category == 0x00040000 || category == 0x00040010 || category == 0x00040030) &&
+                (program_id & unique_id_mask) == (title_id & unique_id_mask)) {
+                in_use = true;
+                break;
+            }
+        }
+        LOG_WARNING(Service_AM,
+                    "(APPROXIMATED) DLC title {:016X}, media_type={}, parent running={}", title_id,
+                    media_type, in_use);
+    }
+
+    IPC::RequestBuilder rb = rp.MakeBuilder(2, 0);
+    rb.Push(result);
+    rb.Push(in_use);
 }
 
 void Module::Interface::GetNumDataTitleTickets(Kernel::HLERequestContext& ctx) {

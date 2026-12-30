@@ -734,6 +734,9 @@ public:
          */
         void GetPatchTitleInfos(Kernel::HLERequestContext& ctx);
 
+        /// Approximates DLC use by checking whether a corresponding application is running.
+        void IsDataTitleInUse(Kernel::HLERequestContext& ctx);
+
         /// Counts tickets for a DLC or license title ID.
         void GetNumDataTitleTickets(Kernel::HLERequestContext& ctx);
 
