@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <iterator>
 #include <memory>
+#include <utility>
 #include "common/archives.h"
 #include "common/common_types.h"
 #include "common/file_util.h"
@@ -56,6 +57,13 @@ bool DiskFile::Close() {
 DiskDirectory::DiskDirectory(const std::string& path) {
     directory.size = FileUtil::ScanDirectoryTree(path, directory);
     directory.isDirectory = true;
+    children_iterator = directory.children.begin();
+}
+
+DiskDirectory::DiskDirectory(std::vector<FileUtil::FSTEntry> entries) {
+    directory.isDirectory = true;
+    directory.size = entries.size();
+    directory.children = std::move(entries);
     children_iterator = directory.children.begin();
 }
 
