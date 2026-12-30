@@ -1095,6 +1095,10 @@ void UpdateUserPath(UserPath path, const std::string& filename) {
     g_paths[path] = SanitizePath(filename) + DIR_SEP;
 }
 
+void ResetUserPath(UserPath path) {
+    g_paths[path] = GetDefaultUserPath(path);
+}
+
 std::size_t WriteStringToFile(bool text_file, const std::string& filename, std::string_view str) {
     return IOFile(filename, text_file ? "w" : "wb").WriteString(str);
 }
