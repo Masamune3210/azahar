@@ -7,6 +7,7 @@
 #include <istream>
 #include <sstream>
 #include <cryptopp/hex.h>
+#include <cryptopp/sha.h>
 #include <fmt/ranges.h>
 #include "common/archives.h"
 #include "common/file_util.h"
@@ -39,6 +40,51 @@ static_assert(sizeof(CSTHeader) == 256, "CSTHeader should be 256 bytes");
 #pragma pack(pop)
 
 constexpr std::array<u8, 4> header_magic_bytes{{'C', 'S', 'T', 0x1B}};
+
+// The archive backends in the serialized payload retain physical paths. Bind
+// redirected save states to the effective storage roots before deserialization
+// can reopen any of those files. Use reserved header space so the CST size and
+// legacy unredirected state format remain unchanged.
+constexpr std::array<u8, 8> sd_save_storage_magic{{'S', 'D', 'S', 'A', 'V', 'E', '0', '1'}};
+
+static bool HasRedirectedSDStorage() {
+    const auto& sdmc_root = FileUtil::GetUserPath(FileUtil::UserPath::SDMCDir);
+    return FileUtil::ResolveSDSaveDataRoot(sdmc_root) != sdmc_root;
+}
+
+static std::array<u8, CryptoPP::SHA256::DIGESTSIZE> SDStorageFingerprint() {
+    const auto& sdmc_root = FileUtil::GetUserPath(FileUtil::UserPath::SDMCDir);
+    std::string roots = sdmc_root;
+    roots.push_back('\0');
+    roots += FileUtil::ResolveSDSaveDataRoot(sdmc_root);
+
+    std::array<u8, CryptoPP::SHA256::DIGESTSIZE> fingerprint{};
+    CryptoPP::SHA256{}.CalculateDigest(fingerprint.data(),
+                                      reinterpret_cast<const u8*>(roots.data()), roots.size());
+    return fingerprint;
+}
+
+static void RecordSDStorage(CSTHeader& header) {
+    if (!HasRedirectedSDStorage())
+        return;
+    const auto fingerprint = SDStorageFingerprint();
+    std::copy(sd_save_storage_magic.begin(), sd_save_storage_magic.end(), header.reserved.begin());
+    std::copy(fingerprint.begin(), fingerprint.end(),
+              header.reserved.begin() + sd_save_storage_magic.size());
+}
+
+static bool IsSDStorageCompatible(const CSTHeader& header) {
+    const bool tagged = std::equal(sd_save_storage_magic.begin(), sd_save_storage_magic.end(),
+                                   header.reserved.begin());
+    if (tagged != HasRedirectedSDStorage())
+        return false;
+    if (!tagged)
+        return true;
+    const auto current = SDStorageFingerprint();
+    return std::equal(current.begin(), current.end(),
+                      header.reserved.begin() + sd_save_storage_magic.size());
+}
+
 
 static std::string GetSaveStatePath(u64 program_id, u64 movie_id, u32 slot) {
     if (movie_id) {
@@ -178,6 +224,7 @@ void System::SaveState(u32 slot) const {
     CSTHeader header{};
     header.filetype = header_magic_bytes;
     header.program_id = title_id;
+    RecordSDStorage(header);
     std::string rev_bytes;
     CryptoPP::StringSource ss(Common::g_scm_rev, true,
                               new CryptoPP::HexDecoder(new CryptoPP::StringSink(rev_bytes)));
@@ -230,6 +277,9 @@ void System::LoadState(u32 slot) {
             info.status == SaveStateInfo::ValidationStatus::BuildMismatch) {
             throw std::runtime_error("Invalid savestate");
         }
+        if (!IsSDStorageCompatible(header)) {
+            throw std::runtime_error("Savestate uses a different SD save storage configuration");
+        }
 
         if (file.ReadBytes(buffer.data(), buffer.size()) != buffer.size()) {
             throw std::runtime_error("Could not read from file at " + path);
@@ -260,6 +310,7 @@ std::vector<u8> System::SaveStateBuffer() const {
     CSTHeader header{};
     header.filetype = header_magic_bytes;
     header.program_id = title_id;
+    RecordSDStorage(header);
     std::string rev_bytes;
     CryptoPP::StringSource ss(Common::g_scm_rev, true,
                               new CryptoPP::HexDecoder(new CryptoPP::StringSink(rev_bytes)));
@@ -307,6 +358,11 @@ bool System::LoadStateBuffer(std::span<const u8> buffer) {
         LOG_ERROR(Core,
                   "Save state file created from a different revision (core: {}, savestate: {})",
                   Common::g_scm_rev, revision);
+        return false;
+    }
+
+    if (!IsSDStorageCompatible(header)) {
+        LOG_ERROR(Core, "Savestate uses a different SD save storage configuration");
         return false;
     }
 
