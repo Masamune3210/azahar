@@ -19,7 +19,8 @@ namespace FileSys {
 namespace {
 
 std::string GetSaveDataContainerPath(const std::string& sdmc_directory) {
-    return fmt::format("{}Nintendo 3DS/{}/{}/title/", sdmc_directory, SYSTEM_ID, SDCARD_ID);
+    return fmt::format("{}Nintendo 3DS/{}/{}/title/",
+                       FileUtil::ResolveSDSaveDataRoot(sdmc_directory), SYSTEM_ID, SDCARD_ID);
 }
 
 std::string GetSaveDataPath(const std::string& mount_location, u64 program_id) {
@@ -84,16 +85,21 @@ Result ArchiveSource_SDSaveData::Format(u64 program_id,
         return ArticArchive::RespResult(resp);
     } else {
         std::string concrete_mount_point = GetSaveDataPath(mount_point, program_id);
-        FileUtil::DeleteDirRecursively(concrete_mount_point);
-        FileUtil::CreateFullPath(concrete_mount_point);
+        if (FileUtil::Exists(concrete_mount_point) &&
+            !FileUtil::DeleteDirRecursively(concrete_mount_point)) {
+            return ResultUnknown;
+        }
+        if (!FileUtil::CreateFullPath(concrete_mount_point)) {
+            return ResultUnknown;
+        }
 
         // Write the format metadata
         std::string metadata_path = GetSaveDataMetadataPath(mount_point, program_id);
         FileUtil::IOFile file(metadata_path, "wb");
 
-        if (file.IsOpen()) {
-            file.WriteBytes(&format_info, sizeof(format_info));
-            return ResultSuccess;
+        if (!file.IsOpen() || file.WriteBytes(&format_info, sizeof(format_info)) !=
+                                  sizeof(format_info)) {
+            return ResultUnknown;
         }
         return ResultSuccess;
     }
