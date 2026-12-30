@@ -167,7 +167,7 @@ bool ConfigureStorage::ApplyDirectories() {
 
     const auto message = save_changed
         ? tr("On the next launch, Azahar will copy and verify existing SD saves and extdata. "
-             "Original saves will be retained, and conflicting destinations will stop migration. "
+             "You can choose whether to delete the originals after verification. Conflicting destinations will stop migration. "
              "Other directory changes do not copy or move files. Continue?")
         : tr("The selected directories will be used after restarting Azahar. "
              "Files are not automatically copied or moved. Continue?");
