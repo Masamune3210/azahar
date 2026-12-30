@@ -1739,6 +1739,12 @@ bool GMainWindow::LoadROM(const QString& filename) {
 }
 
 void GMainWindow::BootGame(const QString& filename) {
+    QString storage_error;
+    if (!QtConfig::ValidateActiveSaveStorage(storage_error)) {
+        QMessageBox::critical(this, tr("Save Storage"), storage_error);
+        return;
+    }
+
     if (emu_thread) {
         ShutdownGame();
     }
