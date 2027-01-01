@@ -47,13 +47,12 @@ void Module::Interface::CreateDefaultConfig(Kernel::HLERequestContext& ctx) {
     IPC::RequestParser rp(ctx);
 
     std::vector<u8> buffer(sizeof(ACConfig));
-    std::memcpy(buffer.data(), &ac->default_config, buffer.size());
+    buffer[0] = 0xBF;
+    std::fill(buffer.begin() + 8, buffer.begin() + 14, 0xFF);
 
     IPC::RequestBuilder rb = rp.MakeBuilder(1, 2);
     rb.Push(ResultSuccess);
     rb.PushStaticBuffer(std::move(buffer), 0);
-
-    LOG_WARNING(Service_AC, "(STUBBED) called");
 }
 
 void Module::Interface::ConnectAsync(Kernel::HLERequestContext& ctx) {
@@ -183,13 +182,14 @@ void Module::Interface::GetNetworkWirelessEssidPassphrase(Kernel::HLERequestCont
 
 void Module::Interface::GetInfraPriority(Kernel::HLERequestContext& ctx) {
     IPC::RequestParser rp(ctx);
-    [[maybe_unused]] const std::vector<u8>& ac_config = rp.PopStaticBuffer();
+    const auto& config = rp.PopStaticBuffer();
+    if (config.size() != sizeof(ACConfig)) {
+        throw Kernel::MalformedRequest("GetInfraPriority requires a 0x200-byte ACConfig");
+    }
 
     IPC::RequestBuilder rb = rp.MakeBuilder(2, 0);
     rb.Push(ResultSuccess);
-    rb.Push<u32>(0); // Infra Priority, default 0
-
-    LOG_WARNING(Service_AC, "(STUBBED) called");
+    rb.Push<u32>(config[6]);
 }
 
 void Module::Interface::GetConnectingLocation(Kernel::HLERequestContext& ctx) {
@@ -229,18 +229,18 @@ void Module::Interface::SetFromApplication(Kernel::HLERequestContext& ctx) {
 void Module::Interface::SetRequestEulaVersion(Kernel::HLERequestContext& ctx) {
     IPC::RequestParser rp(ctx);
 
-    u32 major = rp.Pop<u8>();
-    u32 minor = rp.Pop<u8>();
-
-    const std::vector<u8>& ac_config = rp.PopStaticBuffer();
-
-    // TODO(Subv): Copy over the input ACConfig to the stored ACConfig.
+    const u8 major = rp.Pop<u8>();
+    const u8 minor = rp.Pop<u8>();
+    auto config = rp.PopStaticBuffer();
+    if (config.size() != sizeof(ACConfig)) {
+        throw Kernel::MalformedRequest("SetRequestEulaVersion requires a 0x200-byte ACConfig");
+    }
+    config[0x1A] = minor;
+    config[0x1B] = major;
 
     IPC::RequestBuilder rb = rp.MakeBuilder(1, 2);
     rb.Push(ResultSuccess);
-    rb.PushStaticBuffer(std::move(ac_config), 0);
-
-    LOG_WARNING(Service_AC, "(STUBBED) called, major={}, minor={}", major, minor);
+    rb.PushStaticBuffer(std::move(config), 0);
 }
 
 void Module::Interface::GetNZoneBeaconNotFoundEvent(Kernel::HLERequestContext& ctx) {
@@ -370,7 +370,6 @@ void Module::serialize(Archive& ar, const unsigned int) {
     ar & disconnect_event;
     ar & nintendo_zone_beacon_not_found_event;
     ar & selected_network_slot;
-    // default_config is never written to
 }
 SERIALIZE_IMPL(Module)
 

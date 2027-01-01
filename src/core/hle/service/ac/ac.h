@@ -146,7 +146,7 @@ public:
          *      65 : Output pointer to ACConfig struct
          *  Outputs:
          *      1 : Result of function, 0 on success, otherwise error code
-         *      2 : Infra Priority
+         *      Static buffer 0 : Updated ACConfig
          */
         void SetRequestEulaVersion(Kernel::HLERequestContext& ctx);
 
@@ -225,7 +225,6 @@ protected:
         std::array<u8, 0x200> data;
     };
 
-    ACConfig default_config{};
     u32 selected_network_slot = 0;
 
     bool ac_connected = false;
