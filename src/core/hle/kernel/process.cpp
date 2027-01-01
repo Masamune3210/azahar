@@ -66,7 +66,7 @@ void Process::serialize(Archive& ar, const unsigned int file_version) {
     ar & process_id;
     ar & creation_time_ticks;
     if constexpr (Archive::is_loading::value) {
-        if (is_hle_module) {
+        if (is_hle_module && vm_manager.page_table) {
             kernel.memory.UnregisterPageTable(vm_manager.page_table);
         }
     }
@@ -735,7 +735,9 @@ Kernel::Process::~Process() {
     handle_table.Clear();
 
     FreeAllMemory();
-    kernel.memory.UnregisterPageTable(vm_manager.page_table);
+    if (vm_manager.page_table) {
+        kernel.memory.UnregisterPageTable(vm_manager.page_table);
+    }
 }
 
 std::shared_ptr<Process> KernelSystem::GetProcessById(u32 process_id) const {

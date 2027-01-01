@@ -355,6 +355,10 @@ void ARM_Dynarmic::SetPageTable(const std::shared_ptr<Memory::PageTable>& page_t
 }
 
 void ARM_Dynarmic::UnregisterPageTable(const std::shared_ptr<Memory::PageTable>& page_table) {
+    // The null table identifies the placeholder JIT, not a registered process page table.
+    if (!page_table) {
+        return;
+    }
     if (page_table == current_page_table) {
         // Switch away from the JIT if it is the current one before destroying it (in the case the
         // kernel dropped the last reference to a process before switching to the next one).

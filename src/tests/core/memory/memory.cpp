@@ -3,10 +3,15 @@
 // Refer to the misc/licenses/gplv2.txt file included.
 
 #include <catch2/catch_test_macros.hpp>
+#include "common/arch.h"
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/hle/kernel/process.h"
 #include "core/memory.h"
+#if CITRA_ARCH(x86_64) || CITRA_ARCH(arm64)
+#include "core/arm/dynarmic/arm_dynarmic.h"
+#include "core/arm/dynarmic/arm_exclusive_monitor.h"
+#endif
 
 TEST_CASE("memory.IsValidVirtualAddress", "[core][memory]") {
     Core::Timing timing(1, 100);
@@ -53,3 +58,27 @@ TEST_CASE("memory.IsValidVirtualAddress", "[core][memory]") {
         CHECK(memory.IsValidVirtualAddress(*process, Memory::CONFIG_MEMORY_VADDR) == false);
     }
 }
+
+#if CITRA_ARCH(x86_64) || CITRA_ARCH(arm64)
+TEST_CASE("Dynarmic page table unregistration preserves the placeholder JIT", "[core][memory]") {
+    Core::System system;
+    Memory::MemorySystem memory{system};
+    Core::Timing timing(1, 100);
+    Core::DynarmicExclusiveMonitor monitor(memory, 1);
+    Core::ARM_Dynarmic core(system, memory, 0, timing.GetTimer(0), monitor);
+
+    core.SetReg(0, 0x12345678);
+    core.UnregisterPageTable(nullptr);
+    CHECK(core.GetReg(0) == 0x12345678);
+
+    auto page_table = std::make_shared<Memory::PageTable>();
+    core.SetPageTable(page_table);
+    CHECK(core.GetReg(0) == 0x12345678);
+    core.UnregisterPageTable(nullptr);
+    CHECK(core.GetReg(0) == 0x12345678);
+    core.UnregisterPageTable(page_table);
+    CHECK(core.GetReg(0) == 0x12345678);
+    core.UnregisterPageTable(nullptr);
+    CHECK(core.GetReg(0) == 0x12345678);
+}
+#endif
