@@ -2,6 +2,7 @@
 // Licensed under GPLv2 or any later version
 // Refer to the misc/licenses/gplv2.txt file included.
 
+#include <algorithm>
 #include "common/archives.h"
 #include "core/core.h"
 #include "core/hle/ipc_helpers.h"
@@ -60,43 +61,63 @@ void NDM_U::UnlockState(Kernel::HLERequestContext& ctx) {
 
 void NDM_U::SuspendDaemons(Kernel::HLERequestContext& ctx) {
     IPC::RequestParser rp(ctx);
-    u32 bit_mask = rp.Pop<u32>() & 0xF;
-    daemon_bit_mask = static_cast<DaemonMask>(static_cast<u32>(daemon_bit_mask) & ~bit_mask);
-    for (std::size_t index = 0; index < daemon_status.size(); ++index) {
-        if (bit_mask & (1 << index) && daemon_suspend_counter[index]++ == 0) {
-            daemon_status[index] = DaemonStatus::Suspended;
-        }
+    const u32 bit_mask = rp.Pop<u32>();
+    IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
+    if (bit_mask == 0 || (bit_mask & ~0xFu) != 0) {
+        LOG_WARNING(Service_NDM, "Invalid daemon mask 0x{:08X}", bit_mask);
+        rb.Push(Result{0xD8E06BED});
+        return;
     }
 
-    IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
+    auto& counts = session_suspensions[ctx.Session()];
+    for (std::size_t index = 0; index < counts.size(); ++index) {
+        if ((bit_mask & (1u << index)) && counts[index] >= 100) {
+            LOG_WARNING(Service_NDM, "Daemon {} suspension limit reached", index);
+            rb.Push(Result{0xC8A0680E});
+            return;
+        }
+    }
+    for (std::size_t index = 0; index < counts.size(); ++index) {
+        if ((bit_mask & (1u << index)) && counts[index]++ == 0) {
+            ++daemon_suspend_counter[index];
+            UpdateDaemonStatus(index);
+        }
+    }
     rb.Push(ResultSuccess);
-    LOG_WARNING(Service_NDM, "(STUBBED) bit_mask=0x{:08X}", bit_mask);
+    LOG_WARNING(Service_NDM, "(STUBBED) daemon scheduling, bit_mask=0x{:08X}", bit_mask);
 }
 
 void NDM_U::ResumeDaemons(Kernel::HLERequestContext& ctx) {
     IPC::RequestParser rp(ctx);
-    u32 bit_mask = rp.Pop<u32>() & 0xF;
-
-    LOG_WARNING(Service_NDM, "(STUBBED) bit_mask=0x{:08X}", bit_mask);
+    const u32 bit_mask = rp.Pop<u32>();
     IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
+    if (bit_mask == 0 || (bit_mask & ~0xFu) != 0) {
+        LOG_WARNING(Service_NDM, "Invalid daemon mask 0x{:08X}", bit_mask);
+        rb.Push(Result{0xD8E06BED});
+        return;
+    }
 
+    const auto session = session_suspensions.find(ctx.Session());
     for (std::size_t index = 0; index < daemon_status.size(); ++index) {
-        if (bit_mask & (1 << index) && daemon_suspend_counter[index] == 0) {
-            rb.Push(Result(13, ErrorModule::NDM, ErrorSummary::InvalidState, ErrorLevel::Status));
+        if ((bit_mask & (1u << index)) &&
+            (session == session_suspensions.end() || session->second[index] == 0)) {
+            LOG_WARNING(Service_NDM, "Daemon {} is not suspended by this session", index);
+            rb.Push(Result{0xC8A0680D});
             return;
         }
     }
-    for (std::size_t index = 0; index < daemon_status.size(); ++index) {
-        const u32 daemon_bit = 1u << index;
-        if ((bit_mask & daemon_bit) && --daemon_suspend_counter[index] == 0 &&
-            (static_cast<u32>(default_daemon_bit_mask) & daemon_bit)) {
-            daemon_status[index] = DaemonStatus::Idle;
-            daemon_bit_mask =
-                static_cast<DaemonMask>(static_cast<u32>(daemon_bit_mask) | daemon_bit);
+    auto& counts = session->second;
+    for (std::size_t index = 0; index < counts.size(); ++index) {
+        if ((bit_mask & (1u << index)) && --counts[index] == 0) {
+            --daemon_suspend_counter[index];
+            UpdateDaemonStatus(index);
         }
     }
-
+    if (std::all_of(counts.begin(), counts.end(), [](u32 count) { return count == 0; })) {
+        session_suspensions.erase(session);
+    }
     rb.Push(ResultSuccess);
+    LOG_WARNING(Service_NDM, "(STUBBED) daemon scheduling, bit_mask=0x{:08X}", bit_mask);
 }
 
 void NDM_U::SuspendScheduler(Kernel::HLERequestContext& ctx) {
@@ -120,21 +141,36 @@ void NDM_U::QueryStatus(Kernel::HLERequestContext& ctx) {
     u8 daemon = rp.Pop<u8>();
 
     IPC::RequestBuilder rb = rp.MakeBuilder(2, 0);
+    if (daemon >= daemon_status.size()) {
+        LOG_WARNING(Service_NDM, "Invalid daemon index {}", daemon);
+        rb.Push(Result{0xD8E06BED});
+        rb.Push<u32>(0);
+        return;
+    }
     rb.Push(ResultSuccess);
-    rb.PushEnum(daemon_status.at(daemon));
-    LOG_WARNING(Service_NDM, "(STUBBED) daemon=0x{:02X}", daemon);
+    rb.PushEnum(daemon_status[daemon]);
+    LOG_WARNING(Service_NDM, "(STUBBED) daemon scheduling, daemon=0x{:02X}", daemon);
 }
 
 void NDM_U::GetDaemonDisableCount(Kernel::HLERequestContext& ctx) {
     IPC::RequestParser rp(ctx);
-    u8 daemon = rp.Pop<u8>();
-
+    const u8 daemon = rp.Pop<u8>();
     IPC::RequestBuilder rb = rp.MakeBuilder(3, 0);
+    if (daemon >= daemon_status.size()) {
+        LOG_WARNING(Service_NDM, "Invalid daemon index {}", daemon);
+        rb.Push(Result{0xD8E06BED});
+        rb.Push<u32>(0);
+        rb.Push<u32>(0);
+        return;
+    }
+    const auto session = session_suspensions.find(ctx.Session());
+    const u32 session_count = session == session_suspensions.end() ? 0 : session->second[daemon];
+    const u32 default_disabled = (static_cast<u32>(default_daemon_bit_mask) & (1u << daemon)) == 0;
     rb.Push(ResultSuccess);
-    // TODO(PabloMK7): Implement separate per process count
-    rb.Push<u32>(daemon_suspend_counter.at(daemon)); // current process disable count
-    rb.Push<u32>(daemon_suspend_counter.at(daemon)); // total disable count
-    LOG_WARNING(Service_NDM, "(STUBBED) daemon=0x{:02X}", daemon);
+    rb.Push(session_count);
+    rb.Push(daemon_suspend_counter[daemon] + default_disabled);
+    LOG_WARNING(Service_NDM, "(STUBBED) daemon scheduling, daemon=0x{:02X}, session={}, total={}",
+                daemon, session_count, daemon_suspend_counter[daemon] + default_disabled);
 }
 
 void NDM_U::GetSchedulerDisableCount(Kernel::HLERequestContext& ctx) {
@@ -181,24 +217,42 @@ void NDM_U::GetRetryInterval(Kernel::HLERequestContext& ctx) {
     LOG_WARNING(Service_NDM, "(STUBBED)");
 }
 
-void NDM_U::SetDefaultDaemonMask(u8 bit_mask) {
-    const u32 changed = static_cast<u32>(default_daemon_bit_mask) ^ bit_mask;
-    for (std::size_t index = 0; index < daemon_status.size(); ++index) {
-        const u32 daemon_bit = 1u << index;
-        if (!(changed & daemon_bit)) {
-            continue;
-        }
-        if (!(bit_mask & daemon_bit)) {
-            daemon_status[index] = DaemonStatus::Suspended;
-            daemon_bit_mask =
-                static_cast<DaemonMask>(static_cast<u32>(daemon_bit_mask) & ~daemon_bit);
-        } else if (daemon_suspend_counter[index] == 0) {
-            daemon_status[index] = DaemonStatus::Idle;
-            daemon_bit_mask =
-                static_cast<DaemonMask>(static_cast<u32>(daemon_bit_mask) | daemon_bit);
+void NDM_U::UpdateDaemonStatus(std::size_t index) {
+    const u32 bit = 1u << index;
+    const bool enabled = (static_cast<u32>(default_daemon_bit_mask) & bit) != 0 &&
+                         daemon_suspend_counter[index] == 0;
+    daemon_status[index] = enabled ? DaemonStatus::Idle : DaemonStatus::Suspended;
+    const u32 mask = static_cast<u32>(daemon_bit_mask);
+    daemon_bit_mask = static_cast<DaemonMask>(enabled ? mask | bit : mask & ~bit);
+}
+
+void NDM_U::MigrateLegacyDaemonSuspensions() {
+    if (std::any_of(daemon_suspend_counter.begin(), daemon_suspend_counter.end(),
+                    [](u32 count) { return count != 0; })) {
+        if (connected_sessions.size() == 1) {
+            session_suspensions[connected_sessions.front().session] = daemon_suspend_counter;
+            for (auto& count : daemon_suspend_counter) {
+                count = count != 0 ? 1 : 0;
+            }
+        } else {
+            LOG_WARNING(Service_NDM,
+                        "Cannot recover daemon suspension owners from an older save state");
+            daemon_suspend_counter.fill(0);
         }
     }
+    for (std::size_t index = 0; index < daemon_status.size(); ++index) {
+        UpdateDaemonStatus(index);
+    }
+}
+
+void NDM_U::SetDefaultDaemonMask(u8 bit_mask) {
+    const u32 changed = static_cast<u32>(default_daemon_bit_mask) ^ bit_mask;
     default_daemon_bit_mask = static_cast<DaemonMask>(bit_mask);
+    for (std::size_t index = 0; index < daemon_status.size(); ++index) {
+        if (changed & (1u << index)) {
+            UpdateDaemonStatus(index);
+        }
+    }
 }
 
 bool NDM_U::RestoreDefaultDaemons(const std::shared_ptr<Kernel::ServerSession>& session) {
@@ -211,6 +265,16 @@ bool NDM_U::RestoreDefaultDaemons(const std::shared_ptr<Kernel::ServerSession>& 
 }
 
 void NDM_U::ClientDisconnected(std::shared_ptr<Kernel::ServerSession> server_session) {
+    const auto session = session_suspensions.find(server_session);
+    if (session != session_suspensions.end()) {
+        for (std::size_t index = 0; index < session->second.size(); ++index) {
+            if (session->second[index] != 0) {
+                --daemon_suspend_counter[index];
+                UpdateDaemonStatus(index);
+            }
+        }
+        session_suspensions.erase(session);
+    }
     RestoreDefaultDaemons(server_session);
     ServiceFramework::ClientDisconnected(std::move(server_session));
 }

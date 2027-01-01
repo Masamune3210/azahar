@@ -5,7 +5,9 @@
 #pragma once
 
 #include <array>
+#include <map>
 #include <boost/serialization/array.hpp>
+#include <boost/serialization/map.hpp>
 #include <boost/serialization/version.hpp>
 #include "core/hle/kernel/server_session.h"
 #include "core/hle/service/service.h"
@@ -23,6 +25,8 @@ public:
 
 private:
     void SetDefaultDaemonMask(u8 bit_mask);
+    void UpdateDaemonStatus(std::size_t index);
+    void MigrateLegacyDaemonSuspensions();
     bool RestoreDefaultDaemons(const std::shared_ptr<Kernel::ServerSession>& session);
 
     /**
@@ -131,8 +135,8 @@ private:
      *      1 : Daemon
      *  Outputs:
      *      1 : Result, 0 on success, otherwise error code
-     *      2 : Current process disable count
-     *      3 : Total disable count
+     *      2 : Current session nesting count
+     *      3 : Total daemon disable count
      */
     void GetDaemonDisableCount(Kernel::HLERequestContext& ctx);
 
@@ -269,8 +273,8 @@ private:
     DaemonMask default_daemon_bit_mask = DaemonMask::Default;
     std::array<DaemonStatus, 4> daemon_status = {
         DaemonStatus::Idle,
-        DaemonStatus::Idle,
-        DaemonStatus::Idle,
+        DaemonStatus::Suspended,
+        DaemonStatus::Suspended,
         DaemonStatus::Idle,
     };
     std::array<u32, 4> daemon_suspend_counter{};
@@ -280,6 +284,7 @@ private:
     bool daemon_lock_enabled = false;
     std::shared_ptr<Kernel::ServerSession> default_daemon_override_owner;
     u8 saved_default_daemon_mask = static_cast<u8>(DaemonMask::Default);
+    std::map<std::shared_ptr<Kernel::ServerSession>, std::array<u32, 4>> session_suspensions;
 
     template <class Archive>
     void serialize(Archive& ar, const unsigned int version) {
@@ -297,6 +302,11 @@ private:
             ar & default_daemon_override_owner;
             ar & saved_default_daemon_mask;
         }
+        if (version >= 2) {
+            ar & session_suspensions;
+        } else if constexpr (Archive::is_loading::value) {
+            MigrateLegacyDaemonSuspensions();
+        }
     }
     friend class boost::serialization::access;
 };
@@ -306,4 +316,4 @@ void InstallInterfaces(Core::System& system);
 } // namespace Service::NDM
 
 BOOST_CLASS_EXPORT_KEY(Service::NDM::NDM_U)
-BOOST_CLASS_VERSION(Service::NDM::NDM_U, 1)
+BOOST_CLASS_VERSION(Service::NDM::NDM_U, 2)
