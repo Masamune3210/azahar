@@ -1,5 +1,16 @@
 # Build script for Azahar
 # Uses ninja + VS 2022 Build Tools + VS-bundled cmake
+# .\build-azahar.ps1 [-Jobs <count>] builds and deploys the emulator.
+# .\build-azahar.ps1 -Tests [-Jobs <count>] builds tests without deploying or running them.
+# CMake's post-build discovery still launches the test executable to list its cases.
+[CmdletBinding()]
+param(
+    [Parameter(Position = 0)]
+    [ValidateRange(1, [int]::MaxValue)]
+    [int]$Jobs = [Environment]::ProcessorCount,
+
+    [switch]$Tests
+)
 
 # Preserve the caller's environment across successful and failed builds.
 $CallerEnvironment = [System.Environment]::GetEnvironmentVariables("Process")
@@ -304,6 +315,11 @@ $cmakeArgs = @(
     "-DVCPKG_OVERLAY_PORTS=$OverlayPorts",
     "-DVCPKG_INSTALLED_DIR=$InstalledDir"
 )
+if ($Tests) {
+    $cmakeArgs += "-DENABLE_TESTS=ON"
+    # Catch2 discovery starts the executable before its post-build bundling step.
+    $env:PATH = "$QtRoot\bin;$InstalledDir\x64-windows-release\bin;$env:PATH"
+}
 if (Test-Path -LiteralPath $CcachePath) {
     $cmakeArgs += "-DCMAKE_C_COMPILER_LAUNCHER=$CcachePath"
     $cmakeArgs += "-DCMAKE_CXX_COMPILER_LAUNCHER=$CcachePath"
@@ -318,10 +334,15 @@ $cmakeStateFiles = @(
     "$BuildDir\CMakeFiles\rules.ninja"
 )
 $missingCMakeState = @($cmakeStateFiles | Where-Object { -not (Test-Path -LiteralPath $_) })
+$testsDisabled = $Tests -and -not (Select-String -Path "$BuildDir\CMakeCache.txt" -Pattern '^ENABLE_TESTS:BOOL=ON$' -Quiet -ErrorAction SilentlyContinue)
 if ($missingCMakeState.Count -gt 0 -or -not (Select-String -Path "$BuildDir\CMakeCache.txt" -Pattern "^VCPKG_TARGET_TRIPLET:.*=x64-windows-release$" -Quiet) -or -not (Select-String -Path "$BuildDir\CMakeCache.txt" -Pattern ("^VCPKG_INSTALLED_DIR:.*=" + [regex]::Escape(($InstalledDir -replace "\\", "/")) + "$") -Quiet) -or -not (Test-QtCacheMatches "$BuildDir\CMakeCache.txt" $QtRoot)) {
     Write-Host "CMake build state is incomplete or uses a different Qt; refreshing it..." -ForegroundColor Cyan
     $bootstrapArgs = @("--fresh") + $cmakeArgs
     & $CMakePath @bootstrapArgs
+    if ($LASTEXITCODE -ne 0) { Write-Error "CMake configure failed"; exit $LASTEXITCODE }
+} elseif ($testsDisabled) {
+    Write-Host "Enabling the test target in the existing CMake build..." -ForegroundColor Cyan
+    & $CMakePath @cmakeArgs
     if ($LASTEXITCODE -ne 0) { Write-Error "CMake configure failed"; exit $LASTEXITCODE }
 } else {
     Write-Host "Using the existing Ninja-managed CMake build graph." -ForegroundColor DarkGray
@@ -331,13 +352,11 @@ if (-not (Test-QtCacheMatches "$BuildDir\CMakeCache.txt" $QtRoot)) {
 }
 
 # Build
-$jobs = $args[0]
-if (-not $jobs) { $jobs = [Environment]::ProcessorCount }
-
-Write-Host "Building Azahar with $jobs parallel jobs..." -ForegroundColor Cyan
+$target = if ($Tests) { "tests" } else { "citra_meta" }
+Write-Host "Building $target with $Jobs parallel jobs..." -ForegroundColor Cyan
 Push-Location $BuildDir
 try {
-    & $NinjaPath -j $jobs citra_meta
+    & $NinjaPath -j $Jobs $target
     if ($LASTEXITCODE -ne 0) {
         Write-Host "Build FAILED (exit code $LASTEXITCODE)" -ForegroundColor Red
         exit $LASTEXITCODE
@@ -347,7 +366,12 @@ try {
     Pop-Location
 }
 if (-not (Test-QtCacheMatches "$BuildDir\CMakeCache.txt" $QtRoot)) {
-    throw "CMake changed Qt packages or deployment tools during the build. Refusing to deploy mismatched Qt versions."
+    throw "CMake changed Qt packages or deployment tools during the build. Refusing to continue with mismatched Qt versions."
+}
+if ($Tests) {
+    Write-Host "Test executable: $BuildDir\bin\Release\tests.exe" -ForegroundColor Cyan
+    Write-Host "Run tests with: ctest --test-dir `"$BuildDir`" --output-on-failure" -ForegroundColor Cyan
+    return
 }
 
 # Only reached if build succeeded (failures call exit above)
