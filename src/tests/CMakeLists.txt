@@ -13,6 +13,7 @@ add_executable(tests
     core/hle/service/am_external_database.cpp
     core/hle/service/am_ticket_limits.cpp
     core/hle/service/am_twl_resource.cpp
+    core/hle/service/apt_transition_lock.cpp
     core/hle/service/frd_account.cpp
     core/hle/service/gsp_lcd.cpp
     core/hle/service/srv_notifications.cpp

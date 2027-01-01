@@ -2,6 +2,7 @@
 // Licensed under GPLv3 or any later version
 // Refer to the LICENSE.txt file included.
 
+#include <chrono>
 #include <boost/serialization/shared_ptr.hpp>
 #include <boost/serialization/vector.hpp>
 #include "common/archives.h"
@@ -13,6 +14,8 @@
 #include "core/file_sys/archive_ncch.h"
 #include "core/file_sys/file_backend.h"
 #include "core/hle/applets/applet.h"
+#include "core/hle/kernel/errors.h"
+#include "core/hle/kernel/event.h"
 #include "core/hle/kernel/mutex.h"
 #include "core/hle/kernel/shared_memory.h"
 #include "core/hle/romfs.h"
@@ -51,6 +54,13 @@ void Module::serialize(Archive& ar, const unsigned int file_version) {
     ar & screen_capture_post_permission;
     ar & applet_manager;
     ar & wireless_reboot_info;
+    if (file_version >= 2) {
+        ar & transition_lock;
+        ar & transition_waiters;
+    } else if constexpr (Archive::is_loading::value) {
+        transition_lock = {};
+        transition_waiters.clear();
+    }
 }
 
 SERIALIZE_IMPL(Module)
@@ -722,41 +732,107 @@ void Module::APTInterface::CancelApplication(Kernel::HLERequestContext& ctx) {
     rb.Push(apt->applet_manager->CancelApplication());
 }
 
+void Module::WakeTransitionWaiters() {
+    bool acquired;
+    do {
+        acquired = false;
+        for (auto it = transition_waiters.begin(); it != transition_waiters.end();) {
+            if (it->event->GetWaitingThreads().empty()) {
+                it = transition_waiters.erase(it);
+            } else if (transition_lock.TryAcquire(it->mask)) {
+                auto event = std::move(it->event);
+                it = transition_waiters.erase(it);
+                acquired = true;
+                event->Signal();
+            } else {
+                ++it;
+            }
+        }
+    } while (acquired);
+}
+
 void Module::APTInterface::AppletUtility(Kernel::HLERequestContext& ctx) {
     IPC::RequestParser rp(ctx);
-
-    // These are from 3dbrew - I'm not really sure what they're used for.
     const auto utility_command = rp.Pop<u32>();
     const auto input_size = rp.Pop<u32>();
     const auto output_size = rp.Pop<u32>();
-    [[maybe_unused]] const auto input = rp.PopStaticBuffer();
+    const auto input = rp.PopStaticBuffer();
 
-    if (utility_command == 0x4) {
-        LOG_DEBUG(Service_APT,
-                  "(STUBBED) SleepIfShellClosed, input_size={:#010X}, output_size={:#010X}",
-                  input_size, output_size);
-    } else if (utility_command == 0x7) {
-        LOG_DEBUG(Service_APT,
-                  "(STUBBED) UnlockTransition, input_size={:#010X}, output_size={:#010X}",
-                  input_size, output_size);
-    } else {
-        LOG_WARNING(Service_APT,
-                    "(STUBBED) called command={:#010X}, input_size={:#010X}, output_size={:#010X}",
-                    utility_command, input_size, output_size);
+    const bool uses_mask = utility_command >= 5 && utility_command <= 7;
+    const std::size_t required_input_size = utility_command == 5 ? 8 : 2;
+    if (uses_mask && (input_size < required_input_size || input.size() < required_input_size ||
+                      input.size() < input_size)) {
+        LOG_ERROR(Service_APT, "Invalid transition utility input: command={}, size={}, buffer={}",
+                  utility_command, input_size, input.size());
+        IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
+        rb.Push(Kernel::ResultInvalidBufferDescriptor);
+        return;
     }
 
     std::vector<u8> out(output_size);
-    if (utility_command == 0x6 && output_size > 0) {
-        // Command 0x6 (TryLockTransition) expects a boolean return value indicating
-        // whether the attempt succeeded. Since we don't implement any of the transition
-        // locking stuff yet, fake a success result to avoid app crashes.
-        out[0] = true;
+    bool wait_for_transition = false;
+    u16 mask = 0;
+    if (uses_mask) {
+        mask = static_cast<u16>(input[0] | (static_cast<u16>(input[1]) << 8));
+    }
+    switch (utility_command) {
+    case 2:
+        apt->transition_lock.Release(0x40);
+        apt->WakeTransitionWaiters();
+        LOG_WARNING(Service_APT, "(STUBBED) AppletUtility 2 applet-slot update");
+        break;
+    case 3:
+        apt->transition_lock.Release(0);
+        apt->WakeTransitionWaiters();
+        break;
+    case 5:
+        if (input[4] != 0) {
+            apt->transition_lock.ForceAcquire(mask);
+            apt->WakeTransitionWaiters();
+        } else {
+            wait_for_transition = !apt->transition_lock.TryAcquire(mask);
+            if (!wait_for_transition) {
+                apt->WakeTransitionWaiters();
+            }
+        }
+        break;
+    case 6: {
+        const bool acquired = apt->transition_lock.TryAcquire(mask);
+        if (acquired) {
+            apt->WakeTransitionWaiters();
+        }
+        if (!out.empty()) {
+            out[0] = acquired;
+        }
+        break;
+    }
+    case 7:
+        apt->transition_lock.Release(mask);
+        apt->WakeTransitionWaiters();
+        break;
+    case 4:
+        LOG_DEBUG(Service_APT,
+                  "(STUBBED) SleepIfShellClosed, input_size={:#010X}, output_size={:#010X}",
+                  input_size, output_size);
+        break;
+    default:
+        LOG_WARNING(Service_APT,
+                    "(STUBBED) called command={:#010X}, input_size={:#010X}, output_size={:#010X}",
+                    utility_command, input_size, output_size);
+        break;
     }
 
-    IPC::RequestBuilder rb = rp.MakeBuilder(2, 2);
-    rb.Push(ResultSuccess); // No error
-    rb.Push(ResultSuccess); // Utility function result
-    rb.PushStaticBuffer(out, 0);
+    {
+        IPC::RequestBuilder rb = rp.MakeBuilder(2, 2);
+        rb.Push(ResultSuccess);
+        rb.Push(ResultSuccess);
+        rb.PushStaticBuffer(std::move(out), 0);
+    }
+    if (wait_for_transition) {
+        auto event =
+            ctx.SleepClientThread("APT::LockTransition", std::chrono::nanoseconds(-1), nullptr);
+        apt->transition_waiters.push_back({mask, std::move(event)});
+    }
 }
 
 void Module::APTInterface::SetAppCpuTimeLimit(Kernel::HLERequestContext& ctx) {

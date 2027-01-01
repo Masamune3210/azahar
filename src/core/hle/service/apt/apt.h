@@ -7,12 +7,14 @@
 #include <array>
 #include <memory>
 #include <vector>
+#include <boost/serialization/vector.hpp>
 #include "common/archives.h"
 #include "common/common_funcs.h"
 #include "common/common_types.h"
 #include "common/swap.h"
 #include "core/global.h"
 #include "core/hle/kernel/kernel.h"
+#include "core/hle/service/apt/transition_lock.h"
 #include "core/hle/service/service.h"
 
 namespace Core {
@@ -433,15 +435,12 @@ public:
         void CancelApplication(Kernel::HLERequestContext& ctx);
 
         /**
-         * APT::AppletUtility service function
-         *  Inputs:
-         *      1 : Unknown, but clearly used for something
-         *      2 : Buffer 1 size (purpose is unknown)
-         *      3 : Buffer 2 size (purpose is unknown)
-         *      5 : Buffer 1 address (purpose is unknown)
-         *      65 : Buffer 2 address (purpose is unknown)
-         *  Outputs:
-         *      1 : Result of function, 0 on success, otherwise error code
+         * APT::AppletUtility service function.
+         * Inputs: utility ID, input size, output size and input static buffer.
+         * Outputs: IPC result, utility result and output static buffer.
+         * LockTransition (5) takes an eight-byte input: a little-endian transition mask at
+         * offset 0 and a force flag at offset 4. TryLockTransition (6) and UnlockTransition (7)
+         * take a two-byte transition mask; TryLockTransition returns one byte.
          */
         void AppletUtility(Kernel::HLERequestContext& ctx);
 
@@ -1085,6 +1084,19 @@ public:
 private:
     bool LoadSharedFont();
     bool LoadLegacySharedFont();
+    void WakeTransitionWaiters();
+
+    struct TransitionWaiter {
+        u16 mask{};
+        std::shared_ptr<Kernel::Event> event;
+
+        template <class Archive>
+        void serialize(Archive& ar, const unsigned int) {
+            ar & mask;
+            ar & event;
+        }
+        friend class boost::serialization::access;
+    };
 
     Core::System& system;
 
@@ -1099,6 +1111,8 @@ private:
     std::shared_ptr<AppletManager> applet_manager;
 
     std::vector<u8> wireless_reboot_info;
+    TransitionLock transition_lock;
+    std::vector<TransitionWaiter> transition_waiters;
 
     template <class Archive>
     void serialize(Archive& ar, const unsigned int);
@@ -1112,4 +1126,4 @@ void InstallInterfaces(Core::System& system);
 } // namespace Service::APT
 
 SERVICE_CONSTRUCT(Service::APT::Module)
-BOOST_CLASS_VERSION(Service::APT::Module, 1)
+BOOST_CLASS_VERSION(Service::APT::Module, 2)
