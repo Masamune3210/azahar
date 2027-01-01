@@ -61,8 +61,7 @@ void NDM_U::UnlockState(Kernel::HLERequestContext& ctx) {
 void NDM_U::SuspendDaemons(Kernel::HLERequestContext& ctx) {
     IPC::RequestParser rp(ctx);
     u32 bit_mask = rp.Pop<u32>() & 0xF;
-    daemon_bit_mask =
-        static_cast<DaemonMask>(static_cast<u32>(default_daemon_bit_mask) & ~bit_mask);
+    daemon_bit_mask = static_cast<DaemonMask>(static_cast<u32>(daemon_bit_mask) & ~bit_mask);
     for (std::size_t index = 0; index < daemon_status.size(); ++index) {
         if (bit_mask & (1 << index) && daemon_suspend_counter[index]++ == 0) {
             daemon_status[index] = DaemonStatus::Suspended;
@@ -77,7 +76,6 @@ void NDM_U::SuspendDaemons(Kernel::HLERequestContext& ctx) {
 void NDM_U::ResumeDaemons(Kernel::HLERequestContext& ctx) {
     IPC::RequestParser rp(ctx);
     u32 bit_mask = rp.Pop<u32>() & 0xF;
-    daemon_bit_mask = static_cast<DaemonMask>(static_cast<u32>(daemon_bit_mask) & ~bit_mask);
 
     LOG_WARNING(Service_NDM, "(STUBBED) bit_mask=0x{:08X}", bit_mask);
     IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
@@ -89,8 +87,12 @@ void NDM_U::ResumeDaemons(Kernel::HLERequestContext& ctx) {
         }
     }
     for (std::size_t index = 0; index < daemon_status.size(); ++index) {
-        if (bit_mask & (1 << index) && --daemon_suspend_counter[index] == 0) {
+        const u32 daemon_bit = 1u << index;
+        if ((bit_mask & daemon_bit) && --daemon_suspend_counter[index] == 0 &&
+            (static_cast<u32>(default_daemon_bit_mask) & daemon_bit)) {
             daemon_status[index] = DaemonStatus::Idle;
+            daemon_bit_mask =
+                static_cast<DaemonMask>(static_cast<u32>(daemon_bit_mask) | daemon_bit);
         }
     }
 
@@ -179,29 +181,68 @@ void NDM_U::GetRetryInterval(Kernel::HLERequestContext& ctx) {
     LOG_WARNING(Service_NDM, "(STUBBED)");
 }
 
-void NDM_U::OverrideDefaultDaemons(Kernel::HLERequestContext& ctx) {
-    IPC::RequestParser rp(ctx);
-    u32 bit_mask = rp.Pop<u32>() & 0xF;
-    default_daemon_bit_mask = static_cast<DaemonMask>(bit_mask);
-    daemon_bit_mask = default_daemon_bit_mask;
+void NDM_U::SetDefaultDaemonMask(u8 bit_mask) {
+    const u32 changed = static_cast<u32>(default_daemon_bit_mask) ^ bit_mask;
     for (std::size_t index = 0; index < daemon_status.size(); ++index) {
-        if (bit_mask & (1 << index)) {
+        const u32 daemon_bit = 1u << index;
+        if (!(changed & daemon_bit)) {
+            continue;
+        }
+        if (!(bit_mask & daemon_bit)) {
+            daemon_status[index] = DaemonStatus::Suspended;
+            daemon_bit_mask =
+                static_cast<DaemonMask>(static_cast<u32>(daemon_bit_mask) & ~daemon_bit);
+        } else if (daemon_suspend_counter[index] == 0) {
             daemon_status[index] = DaemonStatus::Idle;
+            daemon_bit_mask =
+                static_cast<DaemonMask>(static_cast<u32>(daemon_bit_mask) | daemon_bit);
         }
     }
+    default_daemon_bit_mask = static_cast<DaemonMask>(bit_mask);
+}
 
+bool NDM_U::RestoreDefaultDaemons(const std::shared_ptr<Kernel::ServerSession>& session) {
+    if (!default_daemon_override_owner || default_daemon_override_owner != session) {
+        return false;
+    }
+    default_daemon_override_owner.reset();
+    SetDefaultDaemonMask(saved_default_daemon_mask);
+    return true;
+}
+
+void NDM_U::ClientDisconnected(std::shared_ptr<Kernel::ServerSession> server_session) {
+    RestoreDefaultDaemons(server_session);
+    ServiceFramework::ClientDisconnected(std::move(server_session));
+}
+
+void NDM_U::OverrideDefaultDaemons(Kernel::HLERequestContext& ctx) {
+    IPC::RequestParser rp(ctx);
+    const u8 bit_mask = static_cast<u8>(rp.Pop<u32>());
     IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
+    if (default_daemon_override_owner && default_daemon_override_owner != ctx.Session()) {
+        LOG_WARNING(Service_NDM, "Default daemon mask is owned by another session");
+        rb.Push(Result{0xC8A06809});
+        return;
+    }
+    if (!default_daemon_override_owner) {
+        saved_default_daemon_mask = static_cast<u8>(default_daemon_bit_mask);
+        default_daemon_override_owner = ctx.Session();
+    }
+    SetDefaultDaemonMask(bit_mask);
     rb.Push(ResultSuccess);
-    LOG_WARNING(Service_NDM, "(STUBBED) bit_mask=0x{:08X}", bit_mask);
+    LOG_WARNING(Service_NDM, "(STUBBED) daemon scheduling, bit_mask=0x{:02X}", bit_mask);
 }
 
 void NDM_U::ResetDefaultDaemons(Kernel::HLERequestContext& ctx) {
     IPC::RequestParser rp(ctx);
-    default_daemon_bit_mask = DaemonMask::Default;
-
     IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
+    if (!RestoreDefaultDaemons(ctx.Session())) {
+        LOG_WARNING(Service_NDM, "Session does not own the default daemon override");
+        rb.Push(Result{0xC8A0680E});
+        return;
+    }
     rb.Push(ResultSuccess);
-    LOG_WARNING(Service_NDM, "(STUBBED)");
+    LOG_WARNING(Service_NDM, "(STUBBED) daemon scheduling");
 }
 
 void NDM_U::GetDefaultDaemons(Kernel::HLERequestContext& ctx) {

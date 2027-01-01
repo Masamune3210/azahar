@@ -6,6 +6,8 @@
 
 #include <array>
 #include <boost/serialization/array.hpp>
+#include <boost/serialization/version.hpp>
+#include "core/hle/kernel/server_session.h"
 #include "core/hle/service/service.h"
 
 namespace Core {
@@ -17,8 +19,12 @@ namespace Service::NDM {
 class NDM_U final : public ServiceFramework<NDM_U> {
 public:
     NDM_U();
+    void ClientDisconnected(std::shared_ptr<Kernel::ServerSession> server_session) override;
 
 private:
+    void SetDefaultDaemonMask(u8 bit_mask);
+    bool RestoreDefaultDaemons(const std::shared_ptr<Kernel::ServerSession>& session);
+
     /**
      *  NDM::EnterExclusiveState service function
      *  Inputs:
@@ -272,9 +278,11 @@ private:
     u32 scan_interval = DEFAULT_SCAN_INTERVAL;
     u32 retry_interval = DEFAULT_RETRY_INTERVAL;
     bool daemon_lock_enabled = false;
+    std::shared_ptr<Kernel::ServerSession> default_daemon_override_owner;
+    u8 saved_default_daemon_mask = static_cast<u8>(DaemonMask::Default);
 
     template <class Archive>
-    void serialize(Archive& ar, const unsigned int) {
+    void serialize(Archive& ar, const unsigned int version) {
         DEBUG_SERIALIZATION_POINT;
         ar& boost::serialization::base_object<Kernel::SessionRequestHandler>(*this);
         ar & daemon_bit_mask;
@@ -285,6 +293,10 @@ private:
         ar & scan_interval;
         ar & retry_interval;
         ar & daemon_lock_enabled;
+        if (version >= 1) {
+            ar & default_daemon_override_owner;
+            ar & saved_default_daemon_mask;
+        }
     }
     friend class boost::serialization::access;
 };
@@ -294,3 +306,4 @@ void InstallInterfaces(Core::System& system);
 } // namespace Service::NDM
 
 BOOST_CLASS_EXPORT_KEY(Service::NDM::NDM_U)
+BOOST_CLASS_VERSION(Service::NDM::NDM_U, 1)
