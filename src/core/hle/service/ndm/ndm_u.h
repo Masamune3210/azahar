@@ -9,6 +9,7 @@
 #include <boost/serialization/array.hpp>
 #include <boost/serialization/map.hpp>
 #include <boost/serialization/version.hpp>
+#include "common/logging/log.h"
 #include "core/hle/kernel/server_session.h"
 #include "core/hle/service/service.h"
 
@@ -269,6 +270,9 @@ private:
         DEFAULT_SCAN_INTERVAL = 30,
     };
 
+    static u8 ExclusiveDaemonMask(ExclusiveState state);
+    Result SetExclusiveState(u32 pid, ExclusiveState state);
+
     DaemonMask daemon_bit_mask = DaemonMask::Default;
     DaemonMask default_daemon_bit_mask = DaemonMask::Default;
     std::array<DaemonStatus, 4> daemon_status = {
@@ -285,6 +289,10 @@ private:
     std::shared_ptr<Kernel::ServerSession> default_daemon_override_owner;
     u8 saved_default_daemon_mask = static_cast<u8>(DaemonMask::Default);
     std::map<std::shared_ptr<Kernel::ServerSession>, std::array<u32, 4>> session_suspensions;
+    u32 exclusive_owner_pid = 0;
+    u32 state_lock_pid = 0;
+    u32 state_lock_count = 0;
+    std::map<std::shared_ptr<Kernel::ServerSession>, u32> session_pids;
 
     template <class Archive>
     void serialize(Archive& ar, const unsigned int version) {
@@ -307,6 +315,22 @@ private:
         } else if constexpr (Archive::is_loading::value) {
             MigrateLegacyDaemonSuspensions();
         }
+        if (version >= 3) {
+            ar & exclusive_owner_pid;
+            ar & state_lock_pid;
+            ar & state_lock_count;
+            ar & session_pids;
+        } else if constexpr (Archive::is_loading::value) {
+            if (exclusive_state != ExclusiveState::None || daemon_lock_enabled) {
+                LOG_WARNING(Service_NDM,
+                            "Cannot recover exclusive-state ownership from an older save state");
+            }
+            exclusive_state = ExclusiveState::None;
+            daemon_lock_enabled = false;
+            for (std::size_t index = 0; index < daemon_status.size(); ++index) {
+                UpdateDaemonStatus(index);
+            }
+        }
     }
     friend class boost::serialization::access;
 };
@@ -316,4 +340,4 @@ void InstallInterfaces(Core::System& system);
 } // namespace Service::NDM
 
 BOOST_CLASS_EXPORT_KEY(Service::NDM::NDM_U)
-BOOST_CLASS_VERSION(Service::NDM::NDM_U, 2)
+BOOST_CLASS_VERSION(Service::NDM::NDM_U, 3)

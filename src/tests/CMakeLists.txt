@@ -18,6 +18,7 @@ add_executable(tests
     core/hle/service/frd_account.cpp
     core/hle/service/gsp_lcd.cpp
     core/hle/service/ndm_default_daemons.cpp
+    core/hle/service/ndm_exclusive_state.cpp
     core/hle/service/srv_notifications.cpp
     core/hw/ecc.cpp
     core/memory/memory.cpp

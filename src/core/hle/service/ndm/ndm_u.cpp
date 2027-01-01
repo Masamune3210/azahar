@@ -12,23 +12,78 @@ SERIALIZE_EXPORT_IMPL(Service::NDM::NDM_U)
 
 namespace Service::NDM {
 
+u8 NDM_U::ExclusiveDaemonMask(ExclusiveState state) {
+    switch (state) {
+    case ExclusiveState::Infrastructure:
+        return 0x1;
+    case ExclusiveState::LocalCommunications:
+        return 0xF;
+    case ExclusiveState::Streetpass:
+    case ExclusiveState::StreetpassData:
+        return 0xE;
+    case ExclusiveState::None:
+        return 0;
+    }
+    LOG_ERROR(Service_NDM, "Invalid stored exclusive state 0x{:08X}", state);
+    return 0;
+}
+
+Result NDM_U::SetExclusiveState(u32 pid, ExclusiveState state) {
+    if (state != ExclusiveState::None && exclusive_owner_pid != 0 && exclusive_owner_pid == pid) {
+        LOG_WARNING(Service_NDM, "Process {} already owns exclusive mode", pid);
+        return Result{0xC8A06811};
+    }
+    if (state == ExclusiveState::None && exclusive_owner_pid != 0 && exclusive_owner_pid != pid) {
+        LOG_WARNING(Service_NDM, "Process {} does not own exclusive mode", pid);
+        return Result{0xC8A06810};
+    }
+    if (state_lock_count != 0 && state_lock_pid != pid) {
+        LOG_WARNING(Service_NDM, "State is locked by another process");
+        return Result{0xC8A0680A};
+    }
+    if (exclusive_state == ExclusiveState::LocalCommunications && state != ExclusiveState::None) {
+        LOG_WARNING(Service_NDM, "Cannot change directly from local communications mode");
+        return Result{0xC8A0680E};
+    }
+
+    const u8 changed = ExclusiveDaemonMask(exclusive_state) ^ ExclusiveDaemonMask(state);
+    exclusive_state = state;
+    exclusive_owner_pid = state == ExclusiveState::None ? 0 : pid;
+    for (std::size_t index = 0; index < daemon_status.size(); ++index) {
+        if (changed & (1u << index)) {
+            UpdateDaemonStatus(index);
+        }
+    }
+    LOG_WARNING(Service_NDM, "(STUBBED) exclusive-mode network and daemon scheduling");
+    return ResultSuccess;
+}
+
 void NDM_U::EnterExclusiveState(Kernel::HLERequestContext& ctx) {
     IPC::RequestParser rp(ctx);
-    exclusive_state = rp.PopEnum<ExclusiveState>();
-    rp.PopPID();
-
+    const u32 raw_state = rp.Pop<u32>();
+    const u32 pid = rp.PopPID();
+    session_pids[ctx.Session()] = pid;
     IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
-    rb.Push(ResultSuccess);
-    LOG_WARNING(Service_NDM, "(STUBBED) exclusive_state=0x{:08X}", exclusive_state);
+    if (raw_state == 0) {
+        LOG_WARNING(Service_NDM, "Invalid exclusive state 0");
+        rb.Push(Result{0xD8E06BED});
+        return;
+    }
+    const u8 state = static_cast<u8>(raw_state);
+    if (state > static_cast<u8>(ExclusiveState::StreetpassData)) {
+        LOG_WARNING(Service_NDM, "Unsupported exclusive state 0x{:08X}", raw_state);
+        rb.Push(Result{0xD8E06BED});
+        return;
+    }
+    rb.Push(SetExclusiveState(pid, static_cast<ExclusiveState>(state)));
 }
 
 void NDM_U::LeaveExclusiveState(Kernel::HLERequestContext& ctx) {
     IPC::RequestParser rp(ctx);
-    rp.PopPID();
-
+    const u32 pid = rp.PopPID();
+    session_pids[ctx.Session()] = pid;
     IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
-    rb.Push(ResultSuccess);
-    LOG_WARNING(Service_NDM, "(STUBBED)");
+    rb.Push(SetExclusiveState(pid, ExclusiveState::None));
 }
 
 void NDM_U::QueryExclusiveMode(Kernel::HLERequestContext& ctx) {
@@ -36,27 +91,44 @@ void NDM_U::QueryExclusiveMode(Kernel::HLERequestContext& ctx) {
     IPC::RequestBuilder rb = rp.MakeBuilder(2, 0);
     rb.Push(ResultSuccess);
     rb.PushEnum(exclusive_state);
-    LOG_WARNING(Service_NDM, "(STUBBED)");
 }
 
 void NDM_U::LockState(Kernel::HLERequestContext& ctx) {
     IPC::RequestParser rp(ctx);
-    rp.PopPID();
-    daemon_lock_enabled = true;
-
+    const u32 pid = rp.PopPID();
+    session_pids[ctx.Session()] = pid;
     IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
+    if (state_lock_count != 0 && state_lock_pid != pid) {
+        LOG_WARNING(Service_NDM, "State is locked by another process");
+        rb.Push(Result{0xC8A0680A});
+        return;
+    }
+    state_lock_pid = pid;
+    ++state_lock_count;
+    daemon_lock_enabled = true;
     rb.Push(ResultSuccess);
-    LOG_WARNING(Service_NDM, "(STUBBED)");
 }
 
 void NDM_U::UnlockState(Kernel::HLERequestContext& ctx) {
     IPC::RequestParser rp(ctx);
-    rp.PopPID();
-    daemon_lock_enabled = false;
-
+    const u32 pid = rp.PopPID();
+    session_pids[ctx.Session()] = pid;
     IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
+    if (state_lock_count == 0) {
+        LOG_WARNING(Service_NDM, "State is not locked");
+        rb.Push(Result{0xC8A0680B});
+        return;
+    }
+    if (state_lock_pid != pid) {
+        LOG_WARNING(Service_NDM, "State is locked by another process");
+        rb.Push(Result{0xC8A0680A});
+        return;
+    }
+    if (--state_lock_count == 0) {
+        state_lock_pid = 0;
+        daemon_lock_enabled = false;
+    }
     rb.Push(ResultSuccess);
-    LOG_WARNING(Service_NDM, "(STUBBED)");
 }
 
 void NDM_U::SuspendDaemons(Kernel::HLERequestContext& ctx) {
@@ -166,11 +238,13 @@ void NDM_U::GetDaemonDisableCount(Kernel::HLERequestContext& ctx) {
     const auto session = session_suspensions.find(ctx.Session());
     const u32 session_count = session == session_suspensions.end() ? 0 : session->second[daemon];
     const u32 default_disabled = (static_cast<u32>(default_daemon_bit_mask) & (1u << daemon)) == 0;
+    const u32 exclusive_disabled = (ExclusiveDaemonMask(exclusive_state) & (1u << daemon)) != 0;
+    const u32 total = daemon_suspend_counter[daemon] + default_disabled + exclusive_disabled;
     rb.Push(ResultSuccess);
     rb.Push(session_count);
-    rb.Push(daemon_suspend_counter[daemon] + default_disabled);
+    rb.Push(total);
     LOG_WARNING(Service_NDM, "(STUBBED) daemon scheduling, daemon=0x{:02X}, session={}, total={}",
-                daemon, session_count, daemon_suspend_counter[daemon] + default_disabled);
+                daemon, session_count, total);
 }
 
 void NDM_U::GetSchedulerDisableCount(Kernel::HLERequestContext& ctx) {
@@ -178,9 +252,9 @@ void NDM_U::GetSchedulerDisableCount(Kernel::HLERequestContext& ctx) {
 
     IPC::RequestBuilder rb = rp.MakeBuilder(3, 0);
     rb.Push(ResultSuccess);
-    rb.Push<u32>(0); // current process disable count
-    rb.Push<u32>(0); // total disable count
-    LOG_WARNING(Service_NDM, "(STUBBED)");
+    rb.Push<u32>(0); // current session disable count
+    rb.Push<u32>(exclusive_state == ExclusiveState::LocalCommunications ? 1 : 0);
+    LOG_WARNING(Service_NDM, "(STUBBED) scheduler suspension accounting");
 }
 
 void NDM_U::SetScanInterval(Kernel::HLERequestContext& ctx) {
@@ -220,7 +294,8 @@ void NDM_U::GetRetryInterval(Kernel::HLERequestContext& ctx) {
 void NDM_U::UpdateDaemonStatus(std::size_t index) {
     const u32 bit = 1u << index;
     const bool enabled = (static_cast<u32>(default_daemon_bit_mask) & bit) != 0 &&
-                         daemon_suspend_counter[index] == 0;
+                         daemon_suspend_counter[index] == 0 &&
+                         (ExclusiveDaemonMask(exclusive_state) & bit) == 0;
     daemon_status[index] = enabled ? DaemonStatus::Idle : DaemonStatus::Suspended;
     const u32 mask = static_cast<u32>(daemon_bit_mask);
     daemon_bit_mask = static_cast<DaemonMask>(enabled ? mask | bit : mask & ~bit);
@@ -276,6 +351,23 @@ void NDM_U::ClientDisconnected(std::shared_ptr<Kernel::ServerSession> server_ses
         session_suspensions.erase(session);
     }
     RestoreDefaultDaemons(server_session);
+    const auto pid = session_pids.find(server_session);
+    if (pid != session_pids.end()) {
+        if (pid->second != 0 && state_lock_pid == pid->second) {
+            state_lock_pid = 0;
+            state_lock_count = 0;
+            daemon_lock_enabled = false;
+        }
+        if (pid->second != 0 && exclusive_owner_pid == pid->second) {
+            const Result result = SetExclusiveState(pid->second, ExclusiveState::None);
+            if (result.IsError()) {
+                LOG_WARNING(Service_NDM,
+                            "Failed to release exclusive state on disconnect: 0x{:08X}",
+                            result.raw);
+            }
+        }
+        session_pids.erase(pid);
+    }
     ServiceFramework::ClientDisconnected(std::move(server_session));
 }
 
