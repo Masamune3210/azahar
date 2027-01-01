@@ -73,6 +73,7 @@ constexpr u32 TID_HIGH_DLC = 0x0004008C;
 
 constexpr Result ResultInvalidMediaType(ErrorDescription::InvalidEnumValue, ErrorModule::AM,
                                         ErrorSummary::InvalidArgument, ErrorLevel::Usage);
+constexpr Result ResultInvalidDatabaseMediaType{0xD8C0801E};
 
 constexpr Result ResultReadNotSupported(ErrorDescription::NotImplemented, ErrorModule::AM,
                                         ErrorSummary::NotSupported, ErrorLevel::Permanent);
@@ -3896,13 +3897,19 @@ void Module::Interface::DoCleanup(Kernel::HLERequestContext& ctx) {
 
 void Module::Interface::QueryAvailableTitleDatabase(Kernel::HLERequestContext& ctx) {
     IPC::RequestParser rp(ctx);
-    u8 media_type = rp.Pop<u8>();
+    const u8 media_type = rp.Pop<u8>();
 
     IPC::RequestBuilder rb = rp.MakeBuilder(2, 0);
-    rb.Push(ResultSuccess); // No error
-    rb.Push(true);
+    if (media_type != static_cast<u8>(FS::MediaType::SDMC)) {
+        LOG_ERROR(Service_AM, "Invalid media type for title database reload: {}", media_type);
+        rb.Push(ResultInvalidDatabaseMediaType);
+        rb.Push(false);
+        return;
+    }
 
-    LOG_WARNING(Service_AM, "(STUBBED) media_type={}", media_type);
+    rb.Push(ResultSuccess);
+    rb.Push(true);
+    LOG_WARNING(Service_AM, "(STUBBED) SD title database reload is not implemented");
 }
 
 void Module::Interface::IsExternalTitleDatabaseInitialized(Kernel::HLERequestContext& ctx) {

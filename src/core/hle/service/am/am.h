@@ -861,10 +861,12 @@ public:
         /**
          * AM::QueryAvailableTitleDatabase service function
          *  Inputs:
-         *      1 : Media Type
+         *      1 : Media Type (only SD is accepted)
          *  Outputs:
          *      1 : Result, 0 on success, otherwise error code
          *      2 : Boolean, database availability
+         *
+         * SD availability is currently stubbed; no title database reload is performed.
          */
         void QueryAvailableTitleDatabase(Kernel::HLERequestContext& ctx);
 

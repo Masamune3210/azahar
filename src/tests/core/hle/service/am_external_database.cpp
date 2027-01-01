@@ -48,4 +48,19 @@ TEST_CASE("AM external title database availability", "[core][am]") {
     CHECK(response[0] == IPC::MakeHeader(0x19, 2, 0));
     CHECK(response[1] == ResultSuccess.raw);
     CHECK(response[2] == 1);
+
+    for (const u32 media_type : {0U, 2U, 0xFFU}) {
+        auto [invalid_server, invalid_client] = kernel.CreateSessionPair();
+        Kernel::HLERequestContext invalid_ctx(kernel, std::move(invalid_server), nullptr);
+        const u32_le invalid_request[]{IPC::MakeHeader(0x19, 1, 0), media_type};
+        REQUIRE(invalid_ctx.PopulateFromIncomingCommandBuffer(invalid_request, process) ==
+                ResultSuccess);
+        services[1]->HandleSyncRequest(invalid_ctx);
+        std::array<u32_le, IPC::COMMAND_BUFFER_LENGTH> invalid_response{};
+        REQUIRE(invalid_ctx.WriteToOutgoingCommandBuffer(invalid_response.data(), *process) ==
+                ResultSuccess);
+        CHECK(invalid_response[0] == IPC::MakeHeader(0x19, 2, 0));
+        CHECK(invalid_response[1] == 0xD8C0801E);
+        CHECK(invalid_response[2] == 0);
+    }
 }
