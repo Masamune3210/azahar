@@ -68,6 +68,12 @@ struct DecodeAACRequest {
     u32_le unknown2 = 0; // unused?
 };
 
+// SaveState and LoadState use this physical address for the firmware's decoder-state buffer.
+struct DecodeAACStateRequest {
+    u32_le state_addr = 0;
+    std::array<u8, 20> unknown{};
+};
+
 struct DecodeAACResponse {
     enum_le<DecoderSampleRate> sample_rate;
     u32_le num_channels = 0; // this is a guess, so far I only observed 2 here
@@ -122,6 +128,7 @@ struct BinaryMessage {
 
         DecodeAACInitRequest decode_aac_init;
         DecodeAACRequest decode_aac_request;
+        DecodeAACStateRequest decode_aac_state;
         DecodeAACResponse decode_aac_response;
 
         EncodeAACInitRequest encode_aac_init;

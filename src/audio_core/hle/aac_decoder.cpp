@@ -47,8 +47,9 @@ BinaryMessage AACDecoder::ProcessRequest(const BinaryMessage& request) {
     }
     case DecoderCommand::SaveState:
     case DecoderCommand::LoadState: {
-        LOG_WARNING(Audio_DSP, "Got unimplemented AAC binary request: {}",
-                    static_cast<u16>(request.header.cmd));
+        LOG_WARNING(Audio_DSP, "AAC {} is unimplemented (state buffer physical address {:#010x})",
+                    request.header.cmd == DecoderCommand::SaveState ? "SaveState" : "LoadState",
+                    static_cast<u32>(request.decode_aac_state.state_addr));
         BinaryMessage response = request;
         response.header.result = ResultStatus::Success;
         return response;

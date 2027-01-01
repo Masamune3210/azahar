@@ -46,6 +46,27 @@ TEST_CASE("DSP HLE AAC decoder shutdown", "[audio_core][aac]") {
     CHECK(decoder.ProcessRequest(request).header.result == AudioCore::HLE::ResultStatus::Success);
 }
 
+TEST_CASE("DSP HLE AAC state commands retain the request response", "[audio_core][aac]") {
+    Core::System system;
+    Memory::MemorySystem memory{system};
+    AudioCore::HLE::AACDecoder decoder{memory};
+    AudioCore::HLE::BinaryMessage request{};
+    request.header.codec = AudioCore::HLE::DecoderCodec::DecodeAAC;
+    request.decode_aac_state.state_addr = Memory::FCRAM_PADDR + 0x1000;
+    request.decode_aac_state.unknown.fill(0x5A);
+
+    for (const auto command :
+         {AudioCore::HLE::DecoderCommand::SaveState, AudioCore::HLE::DecoderCommand::LoadState}) {
+        request.header.cmd = command;
+        const auto response = decoder.ProcessRequest(request);
+        CHECK(response.header.codec == request.header.codec);
+        CHECK(response.header.cmd == command);
+        CHECK(response.header.result == AudioCore::HLE::ResultStatus::Success);
+        CHECK(response.decode_aac_state.state_addr == request.decode_aac_state.state_addr);
+        CHECK(response.decode_aac_state.unknown == request.decode_aac_state.unknown);
+    }
+}
+
 #if defined(HAVE_MF) || defined(HAVE_FFMPEG)
 
 #include <catch2/catch_test_macros.hpp>
