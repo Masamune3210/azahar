@@ -13,6 +13,7 @@
 #include "core/core_timing.h"
 #include "core/hle/kernel/kernel.h"
 #include "core/memory.h"
+#include "tests/common/configured_user_paths.h"
 
 TEST_CASE("DSP LLE Sanity", "[audio_core][lle]") {
     Core::System system;
@@ -21,7 +22,7 @@ TEST_CASE("DSP LLE Sanity", "[audio_core][lle]") {
 
     AudioCore::DspLle lle(system, memory, core_timing, true);
     {
-        FileUtil::SetUserPath();
+        Tests::InitializeConfiguredUserPaths();
         // dspaudio.cdc can be dumped from Pokemon X & Y, It can be found in the romfs at
         // "rom:/sound/dspaudio.cdc".
         // One could also extract the firmware from the 3DS sound app using a modified version of

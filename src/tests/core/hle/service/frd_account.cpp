@@ -18,6 +18,7 @@
 #include "core/hle/ipc.h"
 #include "core/hle/kernel/hle_ipc.h"
 #include "core/hle/service/frd/frd.h"
+#include "tests/common/configured_user_paths.h"
 
 namespace {
 
@@ -159,6 +160,7 @@ TEST_CASE("FRD reads existing account data", "[core][frd]") {
 }
 
 TEST_CASE("FRD account IPC responses", "[core][frd]") {
+    Tests::InitializeConfiguredUserPaths();
     const auto original = FileUtil::GetUserPath(FileUtil::UserPath::NANDDir);
     if (!std::filesystem::is_directory(original)) {
         SKIP("The original NAND path is not a directory and cannot be restored");

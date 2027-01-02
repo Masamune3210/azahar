@@ -1,5 +1,6 @@
 add_executable(tests
     common/bit_field.cpp
+    common/configured_user_paths.cpp
     common/file_util.cpp
     common/param_package.cpp
     common/slot_vector.cpp

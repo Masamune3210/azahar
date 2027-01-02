@@ -7,11 +7,13 @@
 #include "common/common_paths.h"
 #include "common/file_util.h"
 #include "merry_audio.h"
+#include "tests/common/configured_user_paths.h"
 
 #define VERIFY(call) call
 
 namespace MerryAudio {
 std::vector<u8> MerryAudioFixture::loadDspFirmFromFile() {
+    Tests::InitializeConfiguredUserPaths();
     std::string firm_filepath =
         FileUtil::GetUserPath(FileUtil::UserPath::SDMCDir) + "3ds" DIR_SEP "dspfirm.cdc";
 

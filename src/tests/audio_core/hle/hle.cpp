@@ -13,6 +13,7 @@
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/memory.h"
+#include "tests/common/configured_user_paths.h"
 
 TEST_CASE("DSP LLE vs HLE", "[audio_core][hle]") {
     Core::System system;
@@ -29,7 +30,7 @@ TEST_CASE("DSP LLE vs HLE", "[audio_core][hle]") {
 
     // Initialise LLE
     {
-        FileUtil::SetUserPath();
+        Tests::InitializeConfiguredUserPaths();
         // see tests/audio_core/lle/lle.cpp for details on dspaudio.cdc
         std::string firm_filepath =
             FileUtil::GetUserPath(FileUtil::UserPath::SDMCDir) + "3ds" DIR_SEP "dspaudio.cdc";
